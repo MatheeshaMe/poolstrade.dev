@@ -21,25 +21,27 @@ Open http://127.0.0.1:5173
 ## Vercel
 
 1. Import the Git repo in Vercel.
-2. Set **Root Directory** to `dashboard`.
-3. Framework preset: Vite (auto).
+2. Set **Root Directory** to `dashboard` (required — otherwise `/api/*` 404s).
+3. Framework preset: Vite.
 4. Add env vars (Production + Preview):
 
 | Name | Required | Notes |
 | --- | --- | --- |
 | `GOLDSKY_API_TOKEN` | yes | Goldsky API token (Bearer) |
 | `GOLDSKY_ENDPOINT` | no | Defaults to `…/uniswap-launchpad-rh/live/gn` |
-| `ALLOWED_ORIGINS` | no | Leave empty (same-origin). Only set if a separate domain calls the API. |
+| `ALLOWED_ORIGINS` | no | Leave empty (same-origin). |
 
-5. Deploy.
+5. Deploy. Confirm Functions shows `api/graphql` and `api/health` in the deployment.
 
-CLI alternative from `dashboard/`:
+Quick check after deploy:
 
 ```bash
-npx vercel
-npx vercel env add GOLDSKY_API_TOKEN
-npx vercel --prod
+curl -sS https://YOUR_APP.vercel.app/api/health
+# → {"ok":true,"endpointConfigured":true,"service":"launchpad-dashboard"}
 ```
+
+If `/api/graphql` returns **404**, Root Directory is wrong (must be `dashboard`) or the
+function failed to build — check Deployment → Functions / Build logs.
 
 ## What was hardened
 

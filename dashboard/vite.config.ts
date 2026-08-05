@@ -2,9 +2,10 @@ import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import {
   handleGraphqlProxy,
+  healthPayload,
   readProxyEnv,
   type ProxyEnv,
-} from "./server/graphql-proxy";
+} from "./api/_lib/graphql-proxy";
 
 function envFromVite(mode: string): ProxyEnv {
   const fileEnv = loadEnv(mode, process.cwd(), "");
@@ -31,19 +32,11 @@ function localGraphqlProxy(mode: string): Plugin {
           const env = envFromVite(mode);
 
           if (path === "/api/health") {
-            const configured = Boolean(env.token);
-            res.statusCode = configured ? 200 : 503;
+            const payload = healthPayload(env);
+            res.statusCode = payload.ok ? 200 : 503;
             res.setHeader("Content-Type", "application/json; charset=utf-8");
             res.setHeader("Cache-Control", "no-store");
-            res.end(
-              JSON.stringify({
-                ok: configured,
-                endpointConfigured: /^https:\/\/api\.goldsky\.com\//.test(
-                  env.endpoint,
-                ),
-                service: "launchpad-dashboard",
-              }),
-            );
+            res.end(JSON.stringify(payload));
             return;
           }
 
