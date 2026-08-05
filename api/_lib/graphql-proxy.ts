@@ -3,13 +3,25 @@
  * Used by Vercel /api/* and the Vite local middleware.
  */
 
+import {
+  OPERATION_NAMES,
+  resolveOperation,
+  type Provider,
+} from "./operations";
+
 const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 const DEFAULT_ENDPOINT =
-  "https://api.goldsky.com/api/public/project_cmkhx22ya8s0i01uv11ud2p56/subgraphs/uniswap-launchpad-rh/live/gn";
+  "https://api.goldsky.com/api/public/project_cmkhx22ya8s0i01uv11ud2p56/subgraphs/uniswap-launchpad-rh/2.0.0/gn";
+// Pinned to 2.0.0, not the `live` tag, on purpose: `live` still points at
+// 1.0.2, whose schema predates the auction-accounting fix (netBidETH,
+// clearingWord0, isTradeable). The new operations would fail against it.
+// Move the tag with `goldsky subgraph tag create uniswap-launchpad-rh/2.0.0
+// --tag live` once 2.0.0 is synced, then this can go back to `live`.
 
 export type ProxyEnv = {
+  provider: Provider;
   endpoint: string;
   token: string;
   allowedOrigins: string[];
@@ -18,14 +30,33 @@ export type ProxyEnv = {
 export function readProxyEnv(
   env: Record<string, string | undefined> = process.env,
 ): ProxyEnv {
-  const endpoint = (env.GOLDSKY_ENDPOINT || DEFAULT_ENDPOINT).trim();
-  const token = (env.GOLDSKY_API_TOKEN || "").trim();
+  // INDEXER_PROVIDER selects which indexer backs the dashboard.
+  //
+  // Default is goldsky, deliberately: it is a public HTTPS endpoint, so a
+  // Vercel deployment works with nothing but a token. Envio is self-hosted, so
+  // it only works from Vercel if ENVIO_ENDPOINT is a publicly reachable URL —
+  // a localhost value would deploy fine and then fail at request time, which is
+  // the worst possible outcome. Validated below rather than assumed.
+  const provider: Provider =
+    (env.INDEXER_PROVIDER || "goldsky").trim().toLowerCase() === "envio"
+      ? "envio"
+      : "goldsky";
+
+  const endpoint =
+    provider === "envio"
+      ? (env.ENVIO_ENDPOINT || "").trim()
+      : (env.GOLDSKY_ENDPOINT || DEFAULT_ENDPOINT).trim();
+
+  const token =
+    provider === "envio"
+      ? (env.ENVIO_ADMIN_SECRET || "").trim() // optional; Hasura may be open
+      : (env.GOLDSKY_API_TOKEN || "").trim();
   const allowedOrigins = (env.ALLOWED_ORIGINS || "")
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
 
-  return { endpoint, token, allowedOrigins };
+  return { provider, endpoint, token, allowedOrigins };
 }
 
 function jsonResponse(
@@ -108,26 +139,9 @@ export async function handleGraphqlProxy(
     );
   }
 
-  if (!env.token) {
-    return jsonResponse(
-      503,
-      {
-        error:
-          "Server misconfigured: GOLDSKY_API_TOKEN is not set. Add it in Vercel Project → Settings → Environment Variables.",
-      },
-      corsHeaders(origin, env.allowedOrigins),
-    );
-  }
-
-  if (!/^https:\/\/api\.goldsky\.com\//.test(env.endpoint)) {
-    return jsonResponse(
-      503,
-      {
-        error:
-          "Server misconfigured: GOLDSKY_ENDPOINT must be a Goldsky HTTPS URL.",
-      },
-      corsHeaders(origin, env.allowedOrigins),
-    );
+  const cfg = describeConfig(env);
+  if (!cfg.ok) {
+    return jsonResponse(503, { error: cfg.error }, corsHeaders(origin, env.allowedOrigins));
   }
 
   const contentLength = Number(request.headers.get("Content-Length") || "0");
@@ -218,8 +232,22 @@ export async function handleGraphqlProxy(
     );
   }
 
+  // The client sends an operation NAME, not GraphQL text. Anything else is
+  // rejected: the proxy is not an open relay, and the two providers do not
+  // share a dialect so the text has to be chosen here.
+  const op = resolveOperation(query.trim(), env.provider);
+  if (!op) {
+    return jsonResponse(
+      400,
+      {
+        error: `Unknown operation "${query.trim().slice(0, 60)}". Allowed: ${OPERATION_NAMES.join(", ")}`,
+      },
+      corsHeaders(origin, env.allowedOrigins),
+    );
+  }
+
   const upstreamBody = JSON.stringify({
-    query,
+    query: op.query,
     ...(variables !== undefined ? { variables } : {}),
   });
 
@@ -231,14 +259,29 @@ export async function handleGraphqlProxy(
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${env.token}`,
         Accept: "application/json",
+        ...(env.provider === "goldsky"
+          ? { Authorization: `Bearer ${env.token}` }
+          : env.token
+            ? { "x-hasura-admin-secret": env.token }
+            : {}),
       },
       body: upstreamBody,
       signal: controller.signal,
     });
 
-    const text = await upstream.text();
+    let text = await upstream.text();
+
+    // Reshape Envio's response into the single shape the dashboard consumes,
+    // so App.tsx never learns which indexer answered.
+    if (upstream.ok && env.provider === "envio") {
+      try {
+        const j = JSON.parse(text);
+        if (j && j.data) text = JSON.stringify({ ...j, data: op.normalize(j.data) });
+      } catch {
+        /* pass the upstream body through untouched */
+      }
+    }
 
     return new Response(text, {
       status: upstream.status,
@@ -267,11 +310,44 @@ export async function handleGraphqlProxy(
   }
 }
 
+/** Single place that decides whether the current provider config can serve. */
+export function describeConfig(env: ProxyEnv): { ok: boolean; error?: string } {
+  if (env.provider === "goldsky") {
+    if (!env.token)
+      return {
+        ok: false,
+        error:
+          "Server misconfigured: GOLDSKY_API_TOKEN is not set. Add it in Vercel → Settings → Environment Variables.",
+      };
+    if (!/^https:\/\/api\.goldsky\.com\//.test(env.endpoint))
+      return { ok: false, error: "Server misconfigured: GOLDSKY_ENDPOINT must be a Goldsky HTTPS URL." };
+    return { ok: true };
+  }
+  if (!env.endpoint)
+    return {
+      ok: false,
+      error:
+        "Server misconfigured: INDEXER_PROVIDER=envio requires ENVIO_ENDPOINT (a publicly reachable Hasura GraphQL URL).",
+    };
+  if (!/^https?:\/\//.test(env.endpoint))
+    return { ok: false, error: "Server misconfigured: ENVIO_ENDPOINT must be an http(s) URL." };
+  if (/localhost|127\.0\.0\.1/.test(env.endpoint) && process.env.VERCEL)
+    return {
+      ok: false,
+      error:
+        "ENVIO_ENDPOINT points at localhost, which a Vercel deployment cannot reach. Expose Envio publicly (tunnel or hosted) or set INDEXER_PROVIDER=goldsky.",
+    };
+  return { ok: true };
+}
+
 export function healthPayload(env: ProxyEnv = readProxyEnv()) {
-  const configured = Boolean(env.token);
+  const cfg = describeConfig(env);
   return {
-    ok: configured,
-    endpointConfigured: /^https:\/\/api\.goldsky\.com\//.test(env.endpoint),
+    ok: cfg.ok,
+    provider: env.provider,
+    endpointConfigured: cfg.ok,
+    error: cfg.error,
+    operations: OPERATION_NAMES.length,
     service: "launchpad-dashboard",
   };
 }

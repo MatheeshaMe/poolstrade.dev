@@ -63,10 +63,15 @@ export async function gql<T>(
   return json.data;
 }
 
-export async function fetchProxyHealth(): Promise<{
+export type ProxyHealth = {
   ok: boolean;
   endpointConfigured: boolean;
-}> {
+  /** Which indexer is serving: set by INDEXER_PROVIDER on the server. */
+  provider?: "goldsky" | "envio";
+  error?: string;
+};
+
+export async function fetchProxyHealth(): Promise<ProxyHealth> {
   const res = await fetch("/api/health", {
     method: "GET",
     credentials: "same-origin",
@@ -74,5 +79,5 @@ export async function fetchProxyHealth(): Promise<{
   if (!res.ok) {
     return { ok: false, endpointConfigured: false };
   }
-  return (await res.json()) as { ok: boolean; endpointConfigured: boolean };
+  return (await res.json()) as ProxyHealth;
 }

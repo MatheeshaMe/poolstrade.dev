@@ -12,11 +12,17 @@ import {
 
 function envFromVite(mode: string): ProxyEnv {
   const fileEnv = loadEnv(mode, process.cwd(), "");
+  // Must forward every variable the proxy understands, including the provider
+  // switch — otherwise local dev silently runs a different indexer than the
+  // .env.local asks for.
+  const pick = (k: string) => fileEnv[k] || process.env[k];
   return readProxyEnv({
-    GOLDSKY_API_TOKEN:
-      fileEnv.GOLDSKY_API_TOKEN || process.env.GOLDSKY_API_TOKEN,
-    GOLDSKY_ENDPOINT: fileEnv.GOLDSKY_ENDPOINT || process.env.GOLDSKY_ENDPOINT,
-    ALLOWED_ORIGINS: fileEnv.ALLOWED_ORIGINS || process.env.ALLOWED_ORIGINS,
+    INDEXER_PROVIDER: pick("INDEXER_PROVIDER"),
+    GOLDSKY_API_TOKEN: pick("GOLDSKY_API_TOKEN"),
+    GOLDSKY_ENDPOINT: pick("GOLDSKY_ENDPOINT"),
+    ENVIO_ENDPOINT: pick("ENVIO_ENDPOINT"),
+    ENVIO_ADMIN_SECRET: pick("ENVIO_ADMIN_SECRET"),
+    ALLOWED_ORIGINS: pick("ALLOWED_ORIGINS"),
   });
 }
 

@@ -24,36 +24,41 @@ npm run setup && npm run dashboard
 
 Open http://127.0.0.1:5173
 
-## Vercel
+## Choosing the indexer
 
-1. Import the Git repo in Vercel.
-2. Leave **Root Directory** as the **repo root**. `vercel.json` and the `api/`
-   functions live there, and the build is driven through the workspace with
-   `npm run build -w apps/dashboard`. Pointing it at `apps/dashboard` makes
-   `/api/*` 404, because the functions are not inside this package.
-3. Framework preset: leave as-is; `vercel.json` sets the build explicitly.
-4. Add env vars (Production + Preview):
+`INDEXER_PROVIDER` selects which indexer serves the dashboard:
 
-| Name | Required | Notes |
+| value | endpoint var | notes |
 | --- | --- | --- |
-| `GOLDSKY_API_TOKEN` | yes | Goldsky API token (Bearer) |
-| `GOLDSKY_ENDPOINT` | no | Defaults to `…/uniswap-launchpad-rh/live/gn` |
-| `ALLOWED_ORIGINS` | no | Leave empty (same-origin). |
+| `goldsky` *(default)* | `GOLDSKY_API_TOKEN` | Public HTTPS. Works on Vercel with nothing else. |
+| `envio` | `ENVIO_ENDPOINT` | Self-hosted. **Must be publicly reachable** from wherever the dashboard runs. |
 
-5. Deploy. Confirm Functions shows `api/graphql` and `api/health` in the deployment.
+The two indexers do **not** share a GraphQL dialect — Goldsky speaks The Graph's
+(`launches(first:, orderBy:)`), Envio speaks Hasura's (`Launch(limit:,
+order_by:{})`). So the dashboard sends an operation *name*, and
+`api/_lib/operations.ts` holds both dialects plus a normaliser that reshapes
+Envio's response into the one shape the UI consumes. Nothing in `App.tsx` knows
+which indexer answered.
 
-Quick check after deploy:
+That also means the proxy is not an open GraphQL relay: only the 12 registered
+operations run.
+
+Check which one is live at any time:
 
 ```bash
-curl -sS https://YOUR_APP.vercel.app/api/health
-# → {"ok":true,"endpointConfigured":true,"service":"launchpad-dashboard"}
+curl -s https://YOUR_APP.vercel.app/api/health
 ```
 
-If `/api/graphql` returns **404**, Root Directory is wrong (must be the repo
-root) or the function failed to build — check Deployment → Functions / Build
-logs.
+```json
+{ "ok": true, "provider": "goldsky", "endpointConfigured": true, "operations": 12 }
+```
 
-## What was hardened
+**If you pick `envio`, localhost will not work on Vercel.** The proxy detects
+this and returns an explicit error rather than failing mysteriously at request
+time. To use Envio in production, expose it publicly (Cloudflare Tunnel,
+Tailscale Funnel, or a hosted deployment) and set `ENVIO_ENDPOINT` to that URL.
+
+## Vercel## What was hardened
 
 - Token only in server env — wiped from any legacy `localStorage`
 - Endpoint allowlisted to `https://api.goldsky.com/…`

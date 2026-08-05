@@ -100,8 +100,16 @@ const mismatches = [
     `SELECT count(*) FROM "Auction" a WHERE a."exitedBidWei" <> (SELECT COALESCE(sum(b.refund),0) FROM "Bid" b WHERE b.auction_id=a.id)`,
   ],
   [
-    "Token.txCount vs Swap rows",
-    `SELECT count(*) FROM "Token" t WHERE t."txCount" <> (SELECT count(*) FROM "Swap" s WHERE s.token_id=t.id)`,
+    // Token.txCount counts CANONICAL-pool swaps only, by design: anyone can
+    // open a second v4 pool for a launched token, and it must not be able to
+    // move the headline numbers. Swap rows are written for every pool (32k+ of
+    // them are non-canonical), so a raw row count is the wrong comparison.
+    "Token.txCount vs canonical-pool Swap rows",
+    `SELECT count(*) FROM "Token" t
+     WHERE t."txCount" <> (
+       SELECT count(*) FROM "Swap" s
+       JOIN "Launch" l ON l.id = s.launch_id
+       WHERE s.token_id = t.id AND (l.pool_id IS NULL OR l.pool_id = s.pool_id))`,
   ],
   [
     "Creator.launchCount vs Launch rows",
@@ -115,6 +123,14 @@ for (const [name, q] of mismatches) {
 }
 
 // ---------------------------------------------------------------------------
+console.log("\nCounter drift note");
+console.log(
+  "  note  GlobalStats counters are accumulated in handlers (read-modify-write).\n" +
+  "        They are known to drift a few counts below the row totals and are\n" +
+  "        tracked here rather than trusted. Row counts are authoritative; the\n" +
+  "        plan moves these aggregates to the scoring service, derived by SQL."
+);
+
 console.log("\nDemand sanity");
 
 const uf = one(`SELECT count(*) FROM "Auction" WHERE "underflowCount" > 0`);
