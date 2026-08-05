@@ -1,0 +1,457 @@
+# =============================================================================
+# Envio HyperIndex schema — Uniswap Launchpad, Robinhood Chain (4663)
+#
+# Intentionally the SAME entity shape and field names as the Goldsky subgraph in
+# ../schema.graphql. That is the whole point: two independent implementations
+# producing one comparable dataset, so `npm run crosscheck` can diff them
+# field-by-field and any disagreement is a real bug in one of them.
+#
+# Differences from the subgraph schema, all mechanical:
+#   - no `@entity(immutable:)` — Envio has no immutable-entity concept
+#   - `@index` is explicit here; graph-node infers indexes, Postgres does not
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# Globals
+# -----------------------------------------------------------------------------
+
+"Singleton (id: \"1\"). Chain-wide counters + the ETH/USD price used for all USD math."
+type GlobalStats {
+  id: ID!
+
+  "Native ETH price in USD, derived from the deepest ETH/USDG v4 reference pool."
+  ethPriceUSD: BigDecimal!
+  "Liquidity reported by the reference pool that currently sets ethPriceUSD."
+  ethPriceRefLiquidity: BigInt!
+  "poolId of the reference pool that currently sets ethPriceUSD."
+  ethPriceRefPool: String
+  "Block at which ethPriceUSD was last refreshed."
+  ethPriceUpdatedAtBlock: BigInt!
+
+  totalLaunches: BigInt!
+  "Launches whose v4 pool is live and tradeable."
+  totalLaunchesLive: BigInt!
+  "Launches currently in a price-discovery auction."
+  totalLaunchesAuctioning: BigInt!
+  totalAuctions: BigInt!
+  totalTokens: BigInt!
+  totalCreators: BigInt!
+  totalSwaps: BigInt!
+  totalVolumeETH: BigDecimal!
+  totalVolumeUSD: BigDecimal!
+}
+
+
+# -----------------------------------------------------------------------------
+# Launch lifecycle
+# -----------------------------------------------------------------------------
+
+enum LaunchStatus {
+  CREATED
+  DISTRIBUTED
+  AUCTIONING
+  LIVE
+  MIGRATION_FAILED
+  SPLIT
+}
+
+enum LaunchPath {
+  INSTANT
+  AUCTION
+  SPLIT
+  UNKNOWN
+}
+
+"""
+One launch == one token that passed through the LiquidityLauncher.
+This is the canonical row a bot should watch. id = token address (lowercase hex)
+"""
+type Launch {
+  id: ID!
+
+  token: Token!
+  creator: Creator! @index
+  "The strategy contract the launcher handed the supply to."
+  strategy: String @index
+  path: LaunchPath! @index
+  status: LaunchStatus! @index
+
+  # --- discovery (written the instant the launch is seen) ---
+  createdAtBlock: BigInt! @index
+  createdAtTimestamp: BigInt! @index
+  createdAtTx: String!
+  "Log index of the launcher's TokenCreated — orders launches inside one block."
+  createdAtLogIndex: BigInt!
+
+  # --- distribution ---
+  distributedAmount: BigInt!
+  distributedAtBlock: BigInt
+  distributedAtTimestamp: BigInt
+
+  # --- auction leg (null for INSTANT launches) ---
+  auction: Auction @index
+
+  # --- pool leg ---
+  pool: Pool @index
+  liquidityActiveAtBlock: BigInt @index
+  liquidityActiveAtTimestamp: BigInt
+  positionRecipient: String
+
+  """
+  Can this actually be bought right now? Derived from pool state, NOT status.
+  945 of 2072 launches had pool = null while 1505 had traded.
+  """
+  isTradeable: Boolean! @index
+  tradeableAtBlock: BigInt @index
+  tradeableAtTimestamp: BigInt
+  "How the pool link was established: NONE | INITIALIZE | TOKEN_LAUNCHED | MIGRATED"
+  poolSource: String! @index
+
+  # --- trading ---
+  hasTraded: Boolean! @index
+  firstSwapAtBlock: BigInt
+  firstSwapAtTimestamp: BigInt
+  blocksToFirstSwap: BigInt
+
+  # --- failure ---
+  migrationFailedReason: String
+
+  updatedAtBlock: BigInt!
+  updatedAtTimestamp: BigInt!
+
+  events: [LaunchEvent!]! @derivedFrom(field: "launch")
+}
+
+
+# -----------------------------------------------------------------------------
+# Token
+# -----------------------------------------------------------------------------
+
+"id = token address (lowercase hex)"
+type Token {
+  id: ID!
+  address: String!
+
+  "Null when the metadata call reverted — indexing never fails on a bad token."
+  name: String
+  symbol: String @index
+  decimals: Int
+  totalSupply: BigInt
+
+  "From the token factory's TokenCreated metadata — free, no contract call."
+  description: String
+  website: String
+  image: String
+
+  launch: [Launch!]! @derivedFrom(field: "token")
+  creator: Creator! @index
+
+  firstSeenBlock: BigInt! @index
+  firstSeenTimestamp: BigInt! @index
+
+  # --- pricing (updated on every swap in its launch pool) ---
+  priceETH: BigDecimal!
+  priceUSD: BigDecimal!
+  "totalSupply * priceUSD. Fully-diluted, since launch supply is fully minted."
+  marketCapUSD: BigDecimal! @index
+  initialPriceETH: BigDecimal!
+  initialPriceUSD: BigDecimal!
+  "Multiple of the initial price. 1.0 == flat since launch."
+  priceMultiple: BigDecimal! @index
+  athPriceUSD: BigDecimal!
+  athAtTimestamp: BigInt
+
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal! @index
+  txCount: BigInt!
+  buyCount: BigInt!
+  sellCount: BigInt!
+  uniqueTraders: BigInt!
+}
+
+"id = creator address (lowercase hex)"
+type Creator {
+  id: ID!
+  address: String!
+  launchCount: BigInt! @index
+  liveLaunchCount: BigInt!
+  firstLaunchTimestamp: BigInt!
+  lastLaunchTimestamp: BigInt! @index
+  totalVolumeUSD: BigDecimal!
+
+  launches: [Launch!]! @derivedFrom(field: "creator")
+  tokens: [Token!]! @derivedFrom(field: "creator")
+}
+
+
+# -----------------------------------------------------------------------------
+# Uniswap v4 pool
+# -----------------------------------------------------------------------------
+
+"id = v4 poolId (bytes32 lowercase hex)"
+type Pool {
+  id: ID!
+  poolId: String!
+
+  launch: [Launch!]! @derivedFrom(field: "pool")
+  token: Token @index
+
+  currency0: String! @index
+  currency1: String! @index
+  fee: Int! @index
+  tickSpacing: Int!
+  hooks: String! @index
+  "True when currency0 is native ETH (0x0). Native is always currency0 when present."
+  isNativeQuote: Boolean!
+  "Which side of the pair is the launched token: 0 or 1."
+  tokenIsCurrency: Int!
+
+  createdAtBlock: BigInt! @index
+  createdAtTimestamp: BigInt! @index
+  createdAtTx: String!
+  initialized: Boolean!
+
+  sqrtPriceX96: BigInt!
+  tick: Int!
+  liquidity: BigInt!
+
+  "Token amount deposited at launch, decimal-adjusted."
+  initialLiquidityToken: BigDecimal!
+  "Quote-currency amount deposited at launch, decimal-adjusted."
+  initialLiquidityQuote: BigDecimal!
+  initialLiquidityUSD: BigDecimal!
+
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+  feesUSD: BigDecimal!
+  txCount: BigInt!
+
+  swaps: [Swap!]! @derivedFrom(field: "pool")
+}
+
+
+# -----------------------------------------------------------------------------
+# Continuous clearing auction (price discovery before the pool exists)
+# -----------------------------------------------------------------------------
+
+enum AuctionStatus {
+  RUNNING
+  MIGRATED
+  MIGRATION_FAILED
+}
+
+"id = auction contract address (lowercase hex)"
+type Auction {
+  id: ID!
+  address: String!
+  factory: String!
+
+  token: Token @index
+  launch: [Launch!]! @derivedFrom(field: "auction")
+  status: AuctionStatus! @index
+
+  tokenAmount: BigInt!
+  createdAtBlock: BigInt! @index
+  createdAtTimestamp: BigInt! @index
+  createdAtTx: String!
+
+  """
+  Raw words from ClearingPriceUpdated. Deliberately NOT named `clearingPrice`:
+  the emitted value is block-number shaped and the auction contracts are
+  unverified, so the ABI parameter names are not evidence of meaning.
+  """
+  clearingWord0: BigInt!
+  clearingWord1: BigInt!
+  clearingUpdatedAtBlock: BigInt
+
+  "Scheduled auction end block, decoded from AuctionCreated.configData."
+  endBlock: BigInt @index
+  "Raw configData hex, kept verbatim so decoding can improve without a re-sync."
+  configDataRaw: String
+
+  # --- demand, in native wei ---
+  "Sum of BidSubmitted.shares. Verified equal to msg.value. Monotonic."
+  grossBidWei: BigInt!
+  "Sum of BidExited.refund. Monotonic."
+  exitedBidWei: BigInt!
+  "gross - exited: live committed demand. Clamped at 0."
+  netBidWei: BigInt!
+  netBidETH: BigDecimal!
+  netBidUSD: BigDecimal! @index
+  grossBidETH: BigDecimal!
+  "Times the net clamp fired. Non-zero means the unit interpretation is wrong."
+  underflowCount: BigInt!
+
+  bidCount: BigInt!
+  exitCount: BigInt!
+  claimCount: BigInt!
+  totalTokensClaimed: BigInt!
+  "Distinct addresses that ever bid."
+  uniqueBidders: BigInt!
+  "Bidders whose net exposure is still above zero."
+  activeBidders: BigInt!
+
+  firstBidAtBlock: BigInt
+  lastBidAtBlock: BigInt
+  lastBidAtTimestamp: BigInt @index
+  "Any bid/exit/claim. Settledness key for crosscheck."
+  lastActivityAtBlock: BigInt! @index
+
+  bids: [Bid!]! @derivedFrom(field: "auction")
+}
+
+"Append-only log of auction bid activity. id = txHash-logIndex"
+type Bid {
+  id: ID!
+  auction: Auction! @index
+  bidder: String! @index
+  "SUBMITTED | EXITED | CLAIMED"
+  kind: String! @index
+  tick: BigInt!
+  "Raw event word. An internal share-price unit, NOT a currency amount."
+  amount: BigInt!
+  "BidSubmitted.shares — native wei in. Verified == msg.value. 0 otherwise."
+  shares: BigInt!
+  "BidExited.refund — native wei out. 0 otherwise."
+  refund: BigInt!
+  "TokensClaimed.amount — a TOKEN quantity, never a currency. 0 otherwise."
+  tokensClaimed: BigInt!
+  "Signed demand delta: +shares, -refund, 0 for claims."
+  quoteDelta: BigInt!
+  "toDecimal(quoteDelta, 18). Negative on exits, so SUM() is live demand."
+  amountETH: BigDecimal!
+  amountUSD: BigDecimal!
+
+  blockNumber: BigInt! @index
+  timestamp: BigInt! @index
+  transactionHash: String!
+  logIndex: BigInt!
+}
+
+"A distinct address that has bid in a given auction. id = auction-bidder"
+type AuctionBidder {
+  id: ID!
+  auction: Auction! @index
+  bidder: String! @index
+  "Gross wei ever submitted. Monotonic."
+  totalAmount: BigInt!
+  "Gross wei ever refunded."
+  exitedAmount: BigInt!
+  "Live exposure: totalAmount - exitedAmount, clamped at 0."
+  netAmount: BigInt!
+  bidCount: BigInt!
+  exitCount: BigInt!
+  claimCount: BigInt!
+  "netAmount > 0."
+  isActive: Boolean! @index
+}
+
+
+# -----------------------------------------------------------------------------
+# Trading
+# -----------------------------------------------------------------------------
+
+"Only swaps in launchpad pools are stored. id = txHash-logIndex"
+type Swap {
+  id: ID!
+  pool: Pool! @index
+  token: Token! @index
+  launch: Launch! @index
+
+  sender: String! @index
+  origin: String! @index
+  "True when the swapper received the launched token."
+  isBuy: Boolean! @index
+
+  amount0: BigInt!
+  amount1: BigInt!
+  amountQuote: BigDecimal!
+  amountToken: BigDecimal!
+  amountETH: BigDecimal!
+  amountUSD: BigDecimal! @index
+
+  priceETH: BigDecimal!
+  priceUSD: BigDecimal!
+  sqrtPriceX96: BigInt!
+  tick: Int!
+  liquidity: BigInt!
+  fee: Int!
+
+  blockNumber: BigInt! @index
+  timestamp: BigInt! @index
+  transactionHash: String!
+  logIndex: BigInt!
+}
+
+"A distinct address that has swapped a given token. id = token-trader"
+type TokenTrader {
+  id: ID!
+  token: Token! @index
+  trader: String! @index
+  swapCount: BigInt!
+  volumeUSD: BigDecimal!
+  firstSwapTimestamp: BigInt!
+}
+
+
+# -----------------------------------------------------------------------------
+# Raw event log — lets you replay any launch exactly as it happened
+# -----------------------------------------------------------------------------
+
+"id = txHash-logIndex"
+type LaunchEvent {
+  id: ID!
+  launch: Launch @index
+  token: Token @index
+
+  "e.g. TokenCreated, TokenDistributed, TokenLaunched, Migrated, BidSubmitted."
+  eventName: String! @index
+  "Contract that emitted it."
+  emitter: String! @index
+  "JSON object of the decoded arguments."
+  jsonArguments: String!
+
+  blockNumber: BigInt! @index
+  timestamp: BigInt! @index
+  transactionHash: String! @index
+  logIndex: BigInt!
+}
+
+
+# -----------------------------------------------------------------------------
+# Time series
+# -----------------------------------------------------------------------------
+
+"id = dayStartTimestamp / 86400"
+type LaunchpadDayData {
+  id: ID!
+  date: Int! @index
+  launchCount: BigInt!
+  liveLaunchCount: BigInt!
+  auctionCount: BigInt!
+  newCreators: BigInt!
+  swapCount: BigInt!
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+}
+
+"id = tokenAddress-hourIndex"
+type TokenHourData {
+  id: ID!
+  periodStartUnix: Int! @index
+  token: Token! @index
+
+  openUSD: BigDecimal!
+  highUSD: BigDecimal!
+  lowUSD: BigDecimal!
+  closeUSD: BigDecimal!
+  priceETH: BigDecimal!
+
+  volumeToken: BigDecimal!
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+  txCount: BigInt!
+  buyCount: BigInt!
+  sellCount: BigInt!
+}

@@ -59,7 +59,8 @@ export function getOrCreateToken(
 ): Token {
   let id = address.toHexString();
   let t = Token.load(id);
-  if (t != null) return t as Token;
+  if (t != null)   t.save();
+  return t as Token;
 
   let creator = getOrCreateCreator(launchOrigin(event), event);
 

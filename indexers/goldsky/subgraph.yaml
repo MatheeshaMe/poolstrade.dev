@@ -113,7 +113,18 @@ dataSources:
         # wire format, and graph-node can decode it (it cannot decode indexed
         # tuples). Verified against PoolManager.Initialize for poolId
         # 0xc38ad275...da901 at block 8780488.
+        # topic0 is OVERRIDDEN because the declared signature and the emitted
+        # signature differ. On chain this is
+        #   Migrated(address indexed, PoolKey indexed, uint160, bytes)
+        # whose topic0 is 0xbcc36534…. Declaring the PoolKey as `bytes32` (which
+        # is what graph-node can decode, and is the correct interpretation — an
+        # indexed tuple arrives as keccak(abi.encode(key)), i.e. the v4 poolId)
+        # produces topic0 0xbce4ca44… instead, which matches nothing.
+        #
+        # Without this override the handler never fires: 0 of 689 auctions ever
+        # reached MIGRATED despite real Migrated logs on chain.
         - event: Migrated(indexed address,indexed bytes32,uint160,bytes)
+          topic0: "0xbcc36534419debbbf0f25857d1fef3e4bbce9527091c805e9a7da93dbfd828f4"
           handler: handleMigrated
         - event: MigrationFailed(indexed address,bytes)
           handler: handleMigrationFailed

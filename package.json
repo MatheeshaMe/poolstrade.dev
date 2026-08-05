@@ -1,24 +1,41 @@
 {
   "name": "uniswap-launchpad-analytics",
-  "version": "1.0.2",
-  "description": "Uniswap Launchpad launch detector for Robinhood Chain (4663)",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Uniswap Launchpad launch detector for Robinhood Chain (4663) \u2014 two independent indexers, a cross-check, and a dashboard",
   "license": "MIT",
+  "workspaces": [
+    "apps/dashboard",
+    "indexers/goldsky"
+  ],
   "scripts": {
-    "codegen": "graph codegen",
-    "build": "graph build",
-    "login": "goldsky login",
-    "deploy": "graph codegen && graph build && goldsky subgraph deploy uniswap-launchpad-rh/$npm_package_version --path . --tag live",
-    "status": "goldsky subgraph list uniswap-launchpad-rh",
-    "logs": "goldsky subgraph log uniswap-launchpad-rh/$npm_package_version",
-    "validate": "node scripts/validate.mjs",
-    "dashboard": "npm --prefix dashboard run dev",
-    "dashboard:install": "npm --prefix dashboard install"
+    "setup": "npm install && npm --prefix indexers/envio install",
+    "subgraph:codegen": "npm run codegen -w indexers/goldsky",
+    "subgraph:build": "npm run build -w indexers/goldsky",
+    "subgraph:deploy": "npm run deploy -w indexers/goldsky",
+    "subgraph:status": "npm run status -w indexers/goldsky",
+    "subgraph:logs": "npm run logs -w indexers/goldsky",
+    "subgraph:validate": "npm run validate -w indexers/goldsky",
+    "envio:dev": "npm --prefix indexers/envio run dev",
+    "envio:stop": "npm --prefix indexers/envio run stop",
+    "envio:reset": "npm --prefix indexers/envio run reset",
+    "envio:clean": "npm --prefix indexers/envio run clean",
+    "envio:codegen": "npm --prefix indexers/envio run codegen",
+    "envio:typecheck": "npm --prefix indexers/envio run typecheck",
+    "crosscheck": "npm --prefix indexers/envio run crosscheck",
+    "verify:auctions": "node tools/verify-auction-onchain.mjs",
+    "verify:invariants": "node tools/verify-invariants.mjs",
+    "dashboard": "npm run dev -w apps/dashboard",
+    "dashboard:build": "npm run build -w apps/dashboard",
+    "typecheck": "npm run typecheck -w apps/dashboard && npm --prefix indexers/envio run typecheck",
+    "test": "npm --prefix indexers/envio run test",
+    "build": "npm run subgraph:build && npm run dashboard:build",
+    "verify": "node tools/verify.mjs && npm run test"
   },
   "dependencies": {
-    "@graphprotocol/graph-cli": "0.79.0",
-    "@graphprotocol/graph-ts": "0.35.1"
+    "@vercel/node": "^5.9.5"
   },
-  "devDependencies": {
-    "@goldskycom/cli": "^13.7.0"
+  "engines": {
+    "node": ">=22"
   }
 }

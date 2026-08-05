@@ -1,22 +1,30 @@
+# Dependencies
 node_modules/
-generated/
-build/
-.DS_Store
-*.log
-research/__pycache__/
-.claude/
 
-# Secrets & local env
+# Secrets — never commit. .env.example files are committed instead.
 .env
 .env.*
 !.env.example
-dashboard/.env
-dashboard/.env.*
-!dashboard/.env.example
 
-# Build output / local tooling
-dashboard/dist/
-dashboard/.vercel/
-dashboard/tsconfig.tsbuildinfo
+# Goldsky subgraph build output
+indexers/goldsky/build/
+indexers/goldsky/generated/
+
+# Envio generated code and local state
+indexers/envio/generated/
+indexers/envio/.envio/
+indexers/envio/db_data/
+
+# Dashboard build output
+apps/dashboard/dist/
+apps/dashboard/.vercel/
+
+# Tooling
 *.tsbuildinfo
 .vercel/
+*.log
+__pycache__/
+.DS_Store
+
+# Local agent config
+.claude/

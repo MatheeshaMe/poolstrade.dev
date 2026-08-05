@@ -1,9 +1,0 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
-import { healthPayload } from "./_lib/graphql-proxy";
-
-export default function handler(_req: VercelRequest, res: VercelResponse): void {
-  const payload = healthPayload();
-  res.setHeader("Cache-Control", "no-store");
-  res.setHeader("X-Content-Type-Options", "nosniff");
-  res.status(payload.ok ? 200 : 503).json(payload);
-}

@@ -7,7 +7,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;
 
 const DEFAULT_ENDPOINT =
-  "https://api.goldsky.com/api/private/project_cmkhx22ya8s0i01uv11ud2p56/subgraphs/uniswap-launchpad-rh/live/gn";
+  "https://api.goldsky.com/api/public/project_cmkhx22ya8s0i01uv11ud2p56/subgraphs/uniswap-launchpad-rh/live/gn";
 
 export type ProxyEnv = {
   endpoint: string;

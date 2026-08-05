@@ -1,11 +1,14 @@
 import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
+// Single source of truth, shared with the deployed Vercel functions in /api.
+// This file previously imported a byte-identical copy at apps/dashboard/api/,
+// so local dev and production ran two separately-maintained proxies.
 import {
   handleGraphqlProxy,
   healthPayload,
   readProxyEnv,
   type ProxyEnv,
-} from "./api/_lib/graphql-proxy";
+} from "../../api/_lib/graphql-proxy";
 
 function envFromVite(mode: string): ProxyEnv {
   const fileEnv = loadEnv(mode, process.cwd(), "");

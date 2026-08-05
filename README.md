@@ -3,10 +3,41 @@
 A Goldsky subgraph whose only job is to know about a Uniswap Launchpad token as
 early as it is possible to know about it, and to price it.
 
-Public dashboard: **poolstrade.dev** (Vite app in `dashboard/`, deployable to Vercel).
+Public dashboard: **poolstrade.dev** (Vite app in `apps/dashboard/`, deployable to Vercel).
 
 Everything below was derived from verified ABIs and live logs on Robinhood
 Chain — no event name, address, or field in this repo was guessed.
+
+---
+
+## Quick start
+
+Requires Node >= 22 and, for the Envio indexer only, Docker.
+
+```bash
+npm run setup
+```
+
+| command | what it does |
+| --- | --- |
+| `npm run verify` | structure, secret hygiene and config/schema parity across both indexers |
+| `npm test` | pricing regression tests (tick math, ETH/USD, initial liquidity) |
+| `npm run subgraph:build` | codegen + compile the Goldsky subgraph |
+| `npm run subgraph:deploy` | build, deploy and tag `live` |
+| `npm run subgraph:status` | sync state of the deployed subgraph |
+| `npm run envio:dev` | start/resume the Envio indexer (Postgres + Hasura in Docker) |
+| `npm run envio:stop` | stop the indexer process — **keeps** the database |
+| `npm run envio:reset` | re-sync Envio from the start block |
+| `npm run envio:clean` | tear down Envio's database and Docker stack |
+| `npm run crosscheck` | diff Envio against the deployed subgraph |
+| `npm run dashboard` | dashboard on http://127.0.0.1:5173 |
+| `npm run typecheck` | dashboard + envio |
+
+`envio:stop` and `envio:clean` are separate on purpose — envio's own `envio stop`
+deletes the database despite its name, so it is only reachable as `clean`.
+
+`npm run verify` is the one to run first on a fresh clone — it fails loudly if
+the two indexers have drifted apart or a credential has been committed.
 
 ---
 
@@ -161,39 +192,94 @@ emits the swapper's `BalanceDelta`: positive means the swapper receives.
 
 ## Layout
 
+An npm workspace root with three deliverables: two indexers over the same data,
+and one dashboard on top.
+
 ```
-schema.graphql                     entities, immutability, derived relations
-subgraph.yaml                      6 data sources, 3 of them addressless
-abis/                              7 ABIs — 5 pulled verbatim from verified
-                                   contracts, 2 reconstructed from live logs
-src/launcher.ts                    TokenCreated / TokenDistributed
-src/tokenFactory.ts                metadata (description, website, image)
-src/strategy.ts                    TokenLaunched / Migrated / MigrationFailed
-src/auction.ts                     auction creation, bids, clearing price
-src/poolManager.ts                 pool init, liquidity, swaps, pricing
-src/pricing.ts                     sqrtPriceX96 math, tick math, ETH/USD feed
-src/entities.ts, utils.ts          get-or-create, safe reads, day buckets
-queries/example-queries.graphql    14 query groups
-queries/alpha-queries.graphql      high-signal alpha filters for bots/UI
-dashboard/                         light-mode viz (v4-style) over the subgraph
-scripts/validate.mjs               validates a deployment against raw logs
-research/FINDINGS.md               every on-chain fact, with how it was checked
+indexers/goldsky/          Goldsky subgraph — the reference implementation
+  subgraph.yaml              6 data sources, 3 of them addressless
+  schema.graphql             entities, immutability, derived relations
+  abis/                      7 ABIs — 5 verbatim from verified contracts,
+                             2 reconstructed from live logs
+  src/launcher.ts            TokenCreated / TokenDistributed
+  src/tokenFactory.ts        metadata (description, website, image)
+  src/strategy.ts            TokenLaunched / Migrated / MigrationFailed
+  src/auction.ts             auction creation, bids, clearing price
+  src/poolManager.ts         pool init, liquidity, swaps, pricing
+  src/pricing.ts             sqrtPriceX96 math, tick math, ETH/USD feed
+  src/entities.ts utils.ts   get-or-create, safe reads, day buckets
+  scripts/validate.mjs       validates a deployment against raw chain logs
+
+indexers/envio/            Envio HyperIndex — independent second implementation
+  config.yaml                same chain, start block, addresses and events
+  schema.graphql             same entities and field names
+  src/handlers/index.ts      all handlers (must live in this directory)
+  scripts/crosscheck.mjs     diffs envio against the subgraph
+
+apps/dashboard/            Vite + React UI over the subgraph
+api/                       Vercel serverless functions (token-holding proxy)
+queries/                   example + alpha GraphQL queries
+docs/FINDINGS.md           every on-chain fact, with how it was checked
+tools/verify.mjs           whole-repo verifier — structure, secrets, parity
 ```
+
+`api/` sits at the repo root because that is where Vercel looks for functions.
+`apps/dashboard/vite.config.ts` imports the proxy from there directly, so local
+dev and production run the *same* file rather than two copies that drift.
+
+### Two indexers, one dataset
+
+The point is not redundancy for its own sake. A single indexer is
+self-consistent by construction — it agrees with itself no matter how wrong it
+is. The `decimals`-coerced-to-zero bug found here never threw, never failed a
+deploy, and would have silently scaled a token's price by 10^18. Two
+implementations against the same verified ABIs but different runtimes
+(AssemblyScript/graph-node vs TypeScript/Postgres) disagree loudly when either
+drifts.
+
+```bash
+npm run crosscheck
+```
+
+It diffs launches, tokens and globals field-by-field and exits non-zero on any
+mismatch. To avoid reporting sync progress as corruption, it compares only rows
+settled in both — entities whose last mutation was at or before
+`min(head_goldsky, head_envio)`.
+
+Configuration drift is the other risk, so it is asserted rather than assumed:
+
+```bash
+npm run verify
+```
+
+checks that both indexers watch the same chain, the same start block, the same
+pinned addresses and the same event set, and that both schemas expose the same
+13 entities with identical field names — plus secret hygiene and structure.
+
+Entity shapes and field names are deliberately identical across the two, with
+one forced exception: `Global` is a reserved type name in envio, so its
+equivalent entity is `GlobalStats`. Setup, secret handling and the two envio
+footguns are documented in [indexers/envio/README.md](indexers/envio/README.md).
 
 ### Dashboard
 
 ```bash
-npm run dashboard:install
-cp dashboard/.env.example dashboard/.env.local
-# set GOLDSKY_API_TOKEN in .env.local
+cp apps/dashboard/.env.example apps/dashboard/.env.local
+```
+
+Set `GOLDSKY_API_TOKEN` in that file, then:
+
+```bash
 npm run dashboard
 ```
 
 Open http://127.0.0.1:5173. The UI calls `/api/graphql`; the Goldsky token
-stays on the server (Vite middleware locally, Vercel Edge in production).
+stays on the server (Vite middleware locally, a Vercel function in production).
 
-**Deploy to Vercel:** Root Directory = `dashboard`, set `GOLDSKY_API_TOKEN`
-in project env. See `dashboard/README.md`.
+**Deploy to Vercel:** Root Directory = **repo root**, not `apps/dashboard` —
+`vercel.json` and the `api/` functions live at the root and the build is driven
+through the workspace. Set `GOLDSKY_API_TOKEN` in project env. See
+[apps/dashboard/README.md](apps/dashboard/README.md).
 
 Two ABIs are reconstructed because their contracts are unverified on the
 explorer. Both were recovered from live log topics and confirmed against the
@@ -216,35 +302,38 @@ decode indexed tuples. Verified against `PoolManager.Initialize` for poolId
 The Goldsky CLI ships as **`@goldskycom/cli`**, and the binary it installs is
 called `goldsky`. There is no `goldsky` package on npm — `npx goldsky …` on a
 clean machine fails with `404 Not Found`. It is already a devDependency here,
-so `npm install` brings it in and `npx goldsky` resolves locally.
+so `npm run setup` brings it in and it resolves inside the workspace.
 
 ```bash
-npm install
+npm run setup
 ```
 
+That installs the workspaces (subgraph + dashboard) and the standalone envio
+indexer. Then build the subgraph:
+
 ```bash
-npm run codegen && npm run build
+npm run subgraph:build
 ```
 
 Authenticate. This opens a browser; on a headless box, create a CLI token in
 the Goldsky dashboard and pass `--token` (or set it per-command) instead.
 
 ```bash
-npx goldsky login
+npm run login -w indexers/goldsky
 ```
 
-Deploy. The version comes from `package.json`'s `version` field, so bump that
-and the deploy, log and status scripts all follow:
+Deploy. The version comes from `indexers/goldsky/package.json`'s `version`
+field, so bump that and the deploy, log and status scripts all follow:
 
 ```bash
-npm run deploy
+npm run subgraph:deploy
 ```
 
 Network slug is `robinhood-mainnet` (chain id 4663) — confirmed against
 Goldsky's supported-networks table. Subgraphs, Mirror, and RPC are all
 supported on this chain.
 
-`npm run deploy` already applies `--tag live`, so consumers can hold a stable
+`npm run subgraph:deploy` already applies `--tag live`, so consumers can hold a stable
 URL across versions and never chase a version number:
 
 ```
@@ -254,11 +343,11 @@ https://api.goldsky.com/api/public/<project>/subgraphs/uniswap-launchpad-rh/live
 Watch it sync:
 
 ```bash
-npm run status
+npm run subgraph:status
 ```
 
 ```bash
-npm run logs
+npm run subgraph:logs
 ```
 
 **Read `Status:` on every deploy.** A subgraph that fails on its first block
@@ -269,7 +358,7 @@ line that matters is `Status: healthy` vs `Status: failed`, plus
 Then validate it against the chain rather than trusting it:
 
 ```bash
-node scripts/validate.mjs https://api.goldsky.com/api/public/<project>/subgraphs/uniswap-launchpad-rh/1.0.0/gn
+npm run subgraph:validate -- https://api.goldsky.com/api/public/<project>/subgraphs/uniswap-launchpad-rh/live/gn
 ```
 
 `validate.mjs` recomputes expected counts from raw `eth_getLogs` at the
@@ -283,7 +372,8 @@ Both of these compile cleanly and only abort once real data hits them, which is
 why `graph build` passing means very little on its own.
 
 **1. Contract bindings resolve per data source, not per module.**
-`getOrCreateToken()` lives in `src/entities.ts` and calls `UERC20.bind()`. Any
+`getOrCreateToken()` lives in `indexers/goldsky/src/entities.ts` and calls
+`UERC20.bind()`. Any
 data source whose handlers reach that helper must list `UERC20` in its own
 `abis:` block — sharing a TypeScript module does not share the ABI. Missing it
 is a fatal indexing error (`Could not find ABI for contract "UERC20"`), not a
@@ -297,7 +387,8 @@ Reading it back with `token.website!` then aborts the handler — and most
 launchpad tokens ship with an empty `website`. Build strings for logging from
 local variables, never by reading back through a nullable getter.
 
-A third, quieter one is already fixed in `src/entities.ts`: graph-ts generates
+A third, quieter one is already fixed in `indexers/goldsky/src/entities.ts`:
+graph-ts generates
 `set decimals(value: i32)` for a **nullable `Int`**, and its getter returns `0`
 for null. Assigning `null` silently becomes `0`, and 0 decimals would scale
 every price and volume for that token by 10^18. Nullable ints must be written

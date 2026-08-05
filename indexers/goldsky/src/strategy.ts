@@ -68,6 +68,7 @@ export function handleTokenLaunched(event: TokenLaunched): void {
 
   let wasLive = launch.status == "LIVE";
   launch.pool = pool.id;
+  launch.poolSource = "TOKEN_LAUNCHED";
   launch.positionRecipient = event.params.recipient;
   launch.liquidityActiveAtBlock = event.block.number;
   launch.liquidityActiveAtTimestamp = event.block.timestamp;
@@ -169,6 +170,7 @@ export function handleMigrated(event: Migrated): void {
     pool.token = tokenId;
     pool.save();
     launch.pool = pool.id;
+    launch.poolSource = "MIGRATED";
   }
 
   let wasLive = launch.status == "LIVE";

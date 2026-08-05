@@ -1,0 +1,134 @@
+# yaml-language-server: $schema=./node_modules/envio/evm.schema.json
+#
+# Envio HyperIndex — Uniswap Launchpad on Robinhood Chain (4663)
+#
+# Second, independent implementation of the same dataset the Goldsky subgraph in
+# the repo root produces. Nothing here replaces that; the two run side by side so
+# their outputs can be diffed against each other and against raw chain logs.
+#
+# Every address and event signature below was taken from a verified ABI or from
+# live logs on this chain. None were guessed. See ../README.md.
+
+name: uniswap-launchpad-rh
+description: Uniswap Launchpad launch discovery, lifecycle and pricing on Robinhood Chain
+
+schema: ./schema.graphql
+# Module path, NOT a file path — no leading "./" and no ".ts" extension.
+# With "./src/handlers.ts" envio silently registers zero handlers and dies with
+# "Nothing to fetch on chain 4663", which reads like a contract-address problem
+# rather than a path problem.
+handlers: src/handlers
+
+# creator MUST come from tx.from — UERC20.creator() returns the LiquidityLauncher
+# itself for every launchpad token, which would collapse all launches onto one
+# "creator". `hash` backs the raw event log. Neither is in the default field set.
+field_selection:
+  transaction_fields:
+    - hash
+    - from
+
+contracts:
+  # ---------------------------------------------------------------------------
+  # Pinned singletons
+  # ---------------------------------------------------------------------------
+  - name: LiquidityLauncher
+    events:
+      - event: "TokenCreated(address indexed tokenAddress)"
+      - event: "TokenDistributed(address indexed tokenAddress, address indexed strategy, uint256 amount)"
+
+  - name: PoolManager
+    events:
+      - event: "Initialize(bytes32 indexed id, address indexed currency0, address indexed currency1, uint24 fee, int24 tickSpacing, address hooks, uint160 sqrtPriceX96, int24 tick)"
+      - event: "ModifyLiquidity(bytes32 indexed id, address indexed sender, int24 tickLower, int24 tickUpper, int256 liquidityDelta, bytes32 salt)"
+      - event: "Swap(bytes32 indexed id, address indexed sender, int128 amount0, int128 amount1, uint160 sqrtPriceX96, uint128 liquidity, int24 tick, uint24 fee)"
+
+  # ---------------------------------------------------------------------------
+  # Wildcard contracts — matched by event signature across every address.
+  #
+  # These deliberately carry no address. The strategy that emits TokenLaunched is
+  # a runtime argument of distributeToken(), not a fixed deployment: 17 distinct
+  # strategy contracts have already been used and new ones keep appearing.
+  #
+  # Dynamic contract registration cannot solve this. TokenLaunched is emitted
+  # EARLIER IN THE SAME TRANSACTION than the TokenDistributed that reveals the
+  # strategy address, so any register-then-index approach misses every instant
+  # launch. Wildcard matching is the only construction that stays atomic.
+  # ---------------------------------------------------------------------------
+  - name: TokenFactory
+    events:
+      - event: "TokenCreated(address tokenAddress, (string description,string website,string image,bytes extraData) metadata)"
+        name: FactoryTokenCreated
+
+  - name: LaunchStrategy
+    events:
+      - event: "TokenLaunched(bytes32 indexed poolId, address indexed token, address indexed recipient, (address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) key)"
+      - event: "DistributionInitialized(address indexed distributor, address indexed token, uint256 totalSupply)"
+      # The indexed param is a PoolKey TUPLE, not a bytes32.
+      #
+      # topic0 is keccak of the canonical signature string, not of the wire
+      # encoding. An indexed tuple is delivered as keccak(abi.encode(tuple)) —
+      # 32 bytes, which looks exactly like a bytes32 on the wire — but declaring
+      # it as `bytes32` yields topic0 0xbce4ca44… while the chain emits
+      # 0xbcc36534…. They never match, so this handler had never fired: 0 of 689
+      # auctions ever reached MIGRATED despite real Migrated logs on chain.
+      #
+      # The delivered hash IS the v4 poolId, so the downstream assumption was
+      # right all along; only the declaration was wrong.
+      - event: "Migrated(address indexed initializer, (address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) indexed key, uint160 initialSqrtPriceX96, bytes plan)"
+      - event: "MigrationFailed(address indexed initializer, bytes reason)"
+      - event: "TokensSplit(address indexed token, uint256 totalSupply, uint256 recipients)"
+
+  - name: AuctionFactory
+    events:
+      - event: "AuctionCreated(address indexed auction, address indexed token, uint256 amount, bytes configData)"
+
+  - name: ContinuousClearingAuction
+    events:
+      - event: "BidSubmitted(uint256 indexed tick, address indexed bidder, uint256 amount, uint128 shares)"
+      - event: "BidExited(uint256 indexed tick, address indexed bidder, uint256 amount, uint256 refund)"
+      - event: "TokensClaimed(uint256 indexed tick, address indexed bidder, uint256 amount)"
+      - event: "ClearingPriceUpdated(uint256 clearingPrice, uint256 clearingTick)"
+
+chains:
+  - id: 4663 # Robinhood Chain
+    # Set explicitly: envio 3.2.1 does not yet carry 4663 in its built-in
+    # endpoint table, though HyperSync serves the chain. Without this, codegen
+    # fails with "Failed to automatically find HyperSync endpoint".
+    hypersync_config:
+      url: https://4663.hypersync.xyz
+    # No `rpc` entry — deliberately. HyperSync is the only data source.
+    #
+    # The public RPC was configured as a fallback and became the problem it was
+    # meant to solve. `field_selection` below asks for `transaction.from`, which
+    # HyperSync returns inline with the log but an RPC cannot: it must issue one
+    # `eth_getTransactionByHash` per transaction. Every fallback therefore turned
+    # into a getTransaction storm and the public endpoint answered 429, which
+    # envio surfaced as "transactionLoader ... Too Many Requests" and
+    # "Top level promise timeout reached".
+    #
+    # Envio's own HyperRPC (https://4663.rpc.hypersync.xyz) is NOT a substitute —
+    # verified: it does not implement eth_getTransactionByHash or eth_call.
+    #
+    # HyperSync alone keeps the head at 0-30 blocks (0-3s at 0.1s/block).
+    #
+    # That margin is the product. Measured over the 20 auctions that actually
+    # migrated: median AuctionCreated -> Migrated is 344 blocks = ~34 SECONDS
+    # (p25 341, p75 381, max 9,874 = 16.5 min). The whole pre-launch decision
+    # window is about half a minute, so a few seconds of indexer lag is the
+    # difference between a usable signal and a post-mortem.
+    # Block of the launcher's first TokenCreated, not the contract's deployment
+    # block (3338007) — nothing launched in between, so ~1.4M blocks of scanning
+    # are skipped for free.
+    start_block: 4727385
+    contracts:
+      - name: LiquidityLauncher
+        address:
+          - "0x00004c4ccc709Ef590F7C81102C0689F0263D4e9"
+      - name: PoolManager
+        address:
+          - "0x8366a39CC670B4001A1121B8F6A443A643e40951"
+      # No `address` key: wildcard. Handlers pass `wildcard: true`.
+      - name: TokenFactory
+      - name: LaunchStrategy
+      - name: AuctionFactory
+      - name: ContinuousClearingAuction

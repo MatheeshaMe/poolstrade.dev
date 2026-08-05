@@ -48,6 +48,10 @@ export function handleTokenCreated(event: TokenCreated): void {
     launch.liquidityActiveAtBlock = null;
     launch.liquidityActiveAtTimestamp = null;
     launch.positionRecipient = null;
+    launch.isTradeable = false;
+    launch.tradeableAtBlock = null;
+    launch.tradeableAtTimestamp = null;
+    launch.poolSource = "NONE";
     launch.hasTraded = false;
     launch.firstSwapAtBlock = null;
     launch.firstSwapAtTimestamp = null;
@@ -101,6 +105,10 @@ export function handleTokenDistributed(event: TokenDistributed): void {
     launch.createdAtTx = event.transaction.hash;
     launch.createdAtLogIndex = event.logIndex;
     launch.distributedAmount = ZERO_BI;
+    launch.isTradeable = false;
+    launch.tradeableAtBlock = null;
+    launch.tradeableAtTimestamp = null;
+    launch.poolSource = "NONE";
     launch.hasTraded = false;
 
     creator.launchCount = creator.launchCount.plus(ONE_BI);

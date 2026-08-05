@@ -1,0 +1,13 @@
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+
+# Envio generated code & local state
+generated/
+.envio/
+node_modules/
+
+# Local postgres / docker volumes
+db_data/
+*.log

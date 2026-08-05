@@ -105,6 +105,23 @@ export function handleInitialize(event: Initialize): void {
     return;
   }
 
+  // Link the pool here, not only from strategy events.
+  //
+  // Root fix for 945 of 2072 launches sitting at pool = null while 1505 had
+  // traded: `launch.pool` was written ONLY by TokenLaunched and Migrated, and
+  // Migrated never fired (wrong topic0). Initialize sees the real poolId in the
+  // same transaction and needs no knowledge of the strategy contract.
+  // TokenLaunched/Migrated may still override this; INITIALIZE never overrides
+  // them, because this branch only runs when `pool` is still null.
+  if (launch != null && launch.pool === null) {
+    let l = launch as Launch;
+    l.pool = poolIdHex;
+    l.poolSource = "INITIALIZE";
+    l.updatedAtBlock = event.block.number;
+    l.updatedAtTimestamp = event.block.timestamp;
+    l.save();
+  }
+
   let g = getGlobal();
   let priceETH = tokenPriceInEth(
     pool as Pool,
@@ -178,6 +195,24 @@ export function handleModifyLiquidity(event: ModifyLiquidity): void {
       }
     }
   }
+  // Tradability is a fact about the pool, not about which strategy event fired.
+  if (
+    pool.token !== null &&
+    pool.initialized &&
+    pool.liquidity.gt(ZERO_BI)
+  ) {
+    let l2 = Launch.load(pool.token!);
+    if (l2 != null && !l2.isTradeable) {
+      let ll = l2 as Launch;
+      ll.isTradeable = true;
+      ll.tradeableAtBlock = event.block.number;
+      ll.tradeableAtTimestamp = event.block.timestamp;
+      ll.updatedAtBlock = event.block.number;
+      ll.updatedAtTimestamp = event.block.timestamp;
+      ll.save();
+    }
+  }
+
   pool.save();
 }
 
@@ -305,6 +340,17 @@ export function handleSwap(event: SwapEvent): void {
   // Launch: first-trade markers are the signal a bot polls for.
   if (isCanonicalPool && launch != null) {
     let l = launch as Launch;
+    // A completed swap is the strongest proof of tradability; it backstops both
+    // the Initialize link and the ModifyLiquidity flip.
+    if (!l.isTradeable) {
+      l.isTradeable = true;
+      l.tradeableAtBlock = event.block.number;
+      l.tradeableAtTimestamp = event.block.timestamp;
+    }
+    if (l.pool === null) {
+      l.pool = pool.id;
+      l.poolSource = "INITIALIZE";
+    }
     if (!l.hasTraded) {
       l.hasTraded = true;
       l.firstSwapAtBlock = event.block.number;
