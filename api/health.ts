@@ -1,5 +1,5 @@
-import type { VercelRequest, VercelResponse } from "./_lib/vercel-types";
-import { healthPayload } from "./_lib/graphql-proxy";
+import type { VercelRequest, VercelResponse } from "./_lib/vercel-types.js";
+import { healthPayload } from "./_lib/graphql-proxy.js";
 
 export default function handler(_req: VercelRequest, res: VercelResponse): void {
   const payload = healthPayload();

@@ -7,7 +7,7 @@ import {
   OPERATION_NAMES,
   resolveOperation,
   type Provider,
-} from "./operations";
+} from "./operations.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 const UPSTREAM_TIMEOUT_MS = 25_000;

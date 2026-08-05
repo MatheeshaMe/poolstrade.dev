@@ -1,17 +1,28 @@
 {
-  "//": "Root config Vercel picks up when compiling the serverless functions in api/. The dashboard has its own tsconfig and is built by `tsc -b` inside apps/dashboard, so it is excluded here.",
+  "//": "Root config Vercel uses to compile the serverless functions in api/. NodeNext (not 'bundler') on purpose: Vercel emits these files UNBUNDLED and Node's ESM loader requires explicit .js extensions on relative imports. Under 'bundler' TypeScript happily accepts extensionless imports, the build succeeds, and every function then crashes at import time with ERR_MODULE_NOT_FOUND \u2014 a 500 on every request.",
   "compilerOptions": {
     "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "lib": ["ES2022"],
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
+    "lib": [
+      "ES2022"
+    ],
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
     "esModuleInterop": true,
     "resolveJsonModule": true,
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "include": ["api/**/*.ts"],
-  "exclude": ["node_modules", "apps", "indexers", "tools"]
+  "include": [
+    "api/**/*.ts"
+  ],
+  "exclude": [
+    "node_modules",
+    "apps",
+    "indexers",
+    "tools"
+  ]
 }

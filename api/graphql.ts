@@ -1,5 +1,5 @@
-import type { VercelRequest, VercelResponse } from "./_lib/vercel-types";
-import { handleGraphqlProxy } from "./_lib/graphql-proxy";
+import type { VercelRequest, VercelResponse } from "./_lib/vercel-types.js";
+import { handleGraphqlProxy } from "./_lib/graphql-proxy.js";
 
 /**
  * Node serverless function (not Edge) — most reliable with Vite on Vercel.
