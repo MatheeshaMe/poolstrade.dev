@@ -1,6 +1,6 @@
 {
   "installCommand": "npm install",
-  "buildCommand": "npm run build -w apps/dashboard",
+  "buildCommand": "node tools/vercel-build.mjs",
   "outputDirectory": "apps/dashboard/dist",
   "rewrites": [
     {

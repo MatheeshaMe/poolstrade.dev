@@ -58,7 +58,51 @@ this and returns an explicit error rather than failing mysteriously at request
 time. To use Envio in production, expose it publicly (Cloudflare Tunnel,
 Tailscale Funnel, or a hosted deployment) and set `ENVIO_ENDPOINT` to that URL.
 
-## Vercel## What was hardened
+## Vercel
+
+1. Import the Git repo in Vercel.
+
+2. **Root Directory must be EMPTY** (the repo root). Do **not** set it to
+   `apps/dashboard`.
+
+   `vercel.json` and the `api/` functions live at the repo root, not inside
+   this package. Pointing Root Directory at `apps/dashboard` fails the build
+   with `No workspaces found: --workspace=apps/dashboard`, and even if it
+   built, every `/api/*` route would 404 because the functions would sit
+   outside the directory Vercel was given.
+
+   `tools/vercel-build.mjs` checks this before building and prints the fix,
+   rather than letting npm report a confusing workspace error.
+
+3. Framework preset: leave as-is. `vercel.json` sets the build explicitly.
+
+4. Add env vars (Production + Preview):
+
+| Name | Required | Notes |
+| --- | --- | --- |
+| `INDEXER_PROVIDER` | no | `goldsky` (default) or `envio` |
+| `GOLDSKY_API_TOKEN` | yes for goldsky | Goldsky API token (Bearer) |
+| `GOLDSKY_ENDPOINT` | no | Defaults to `…/uniswap-launchpad-rh/2.0.0/gn`. **Not** `live` — that tag still points at 1.0.2, whose schema predates the auction fixes. |
+| `ENVIO_ENDPOINT` | yes for envio | Public Hasura GraphQL URL. localhost cannot work from Vercel. |
+| `ENVIO_ADMIN_SECRET` | no | If your Envio Hasura is protected |
+| `ALLOWED_ORIGINS` | no | Leave empty (same-origin). |
+
+5. Deploy. Confirm Functions lists `api/graphql` and `api/health`.
+
+Check it afterwards:
+
+```bash
+curl -sS https://YOUR_APP.vercel.app/api/health
+```
+
+```json
+{ "ok": true, "provider": "goldsky", "endpointConfigured": true, "operations": 12 }
+```
+
+If `/api/graphql` returns **404**, Root Directory is wrong (must be the repo
+root). If it returns **503**, the message names the missing env var.
+
+## What was hardened
 
 - Token only in server env — wiped from any legacy `localStorage`
 - Endpoint allowlisted to `https://api.goldsky.com/…`
