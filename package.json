@@ -5,17 +5,16 @@
   "description": "Uniswap Launchpad launch detector for Robinhood Chain (4663) \u2014 two independent indexers, a cross-check, and a dashboard",
   "license": "MIT",
   "workspaces": [
-    "apps/dashboard",
-    "indexers/goldsky"
+    "apps/dashboard"
   ],
   "scripts": {
-    "setup": "npm install && npm --prefix indexers/envio install",
-    "subgraph:codegen": "npm run codegen -w indexers/goldsky",
-    "subgraph:build": "npm run build -w indexers/goldsky",
-    "subgraph:deploy": "npm run deploy -w indexers/goldsky",
-    "subgraph:status": "npm run status -w indexers/goldsky",
-    "subgraph:logs": "npm run logs -w indexers/goldsky",
-    "subgraph:validate": "npm run validate -w indexers/goldsky",
+    "setup": "npm install && npm --prefix indexers/envio install && npm --prefix indexers/goldsky install",
+    "subgraph:codegen": "npm run codegen --prefix indexers/goldsky",
+    "subgraph:build": "npm run build --prefix indexers/goldsky",
+    "subgraph:deploy": "npm run deploy --prefix indexers/goldsky",
+    "subgraph:status": "npm run status --prefix indexers/goldsky",
+    "subgraph:logs": "npm run logs --prefix indexers/goldsky",
+    "subgraph:validate": "npm run validate --prefix indexers/goldsky",
     "envio:dev": "npm --prefix indexers/envio run dev",
     "envio:stop": "npm --prefix indexers/envio run stop",
     "envio:reset": "npm --prefix indexers/envio run reset",
@@ -36,5 +35,7 @@
   "engines": {
     "node": ">=22"
   },
-  "devDependencies": {}
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
 }
