@@ -1,4 +1,4 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
+import type { VercelRequest, VercelResponse } from "./_lib/vercel-types";
 import { handleGraphqlProxy } from "./_lib/graphql-proxy";
 
 /**

@@ -32,10 +32,8 @@
     "build": "npm run subgraph:build && npm run dashboard:build",
     "verify": "node tools/verify.mjs && npm run test"
   },
-  "dependencies": {
-    "@vercel/node": "^5.9.5"
-  },
   "engines": {
     "node": ">=22"
-  }
+  },
+  "devDependencies": {}
 }

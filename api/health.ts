@@ -1,4 +1,4 @@
-import type { VercelRequest, VercelResponse } from "@vercel/node";
+import type { VercelRequest, VercelResponse } from "./_lib/vercel-types";
 import { healthPayload } from "./_lib/graphql-proxy";
 
 export default function handler(_req: VercelRequest, res: VercelResponse): void {

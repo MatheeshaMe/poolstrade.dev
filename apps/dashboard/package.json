@@ -10,7 +10,6 @@
     "typecheck": "tsc -b --pretty false"
   },
   "dependencies": {
-    "@vercel/node": "^5.9.5",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
