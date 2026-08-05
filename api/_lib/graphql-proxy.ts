@@ -59,10 +59,20 @@ export function readProxyEnv(
   return { provider, endpoint, token, allowedOrigins };
 }
 
+/**
+ * Header bag type, declared locally on purpose.
+ *
+ * `HeadersInit` is a DOM lib type. Vercel compiles `api/*.ts` with the Node
+ * runtime, whose default libs do NOT include DOM — `Response` and `Headers`
+ * come from Node's undici globals, but `HeadersInit` does not exist there and
+ * the build fails with TS2304. This is the shape we actually pass.
+ */
+type HeaderBag = Record<string, string>;
+
 function jsonResponse(
   status: number,
   body: unknown,
-  extraHeaders?: HeadersInit,
+  extraHeaders?: HeaderBag,
 ): Response {
   return new Response(JSON.stringify(body), {
     status,

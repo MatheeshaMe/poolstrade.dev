@@ -27,7 +27,7 @@
     "verify:invariants": "node tools/verify-invariants.mjs",
     "dashboard": "npm run dev -w apps/dashboard",
     "dashboard:build": "npm run build -w apps/dashboard",
-    "typecheck": "tsc -p tsconfig.api.json && npm run typecheck -w apps/dashboard && npm --prefix indexers/envio run typecheck",
+    "typecheck": "tsc -p tsconfig.json && npm run typecheck -w apps/dashboard && npm --prefix indexers/envio run typecheck",
     "test": "npm --prefix indexers/envio run test",
     "build": "npm run subgraph:build && npm run dashboard:build",
     "verify": "node tools/verify.mjs && npm run test"

@@ -1,0 +1,17 @@
+{
+  "//": "Root config Vercel picks up when compiling the serverless functions in api/. The dashboard has its own tsconfig and is built by `tsc -b` inside apps/dashboard, so it is excluded here.",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022"],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "types": ["node"]
+  },
+  "include": ["api/**/*.ts"],
+  "exclude": ["node_modules", "apps", "indexers", "tools"]
+}
