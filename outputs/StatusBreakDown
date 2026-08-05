@@ -1,0 +1,60 @@
+query StatusBreakdown {
+  created: launches(where: { status: CREATED }, first: 5) { id }
+  live: launches(where: { status: LIVE }, first: 5) {
+    id
+    token { symbol }
+    liquidityActiveAtBlock
+  }
+  auctioning: launches(where: { status: AUCTIONING }, first: 5) {
+    id
+    auction { clearingPrice totalBidETH bidCount }
+  }
+} 
+{
+  "data": {
+    "created": [],
+    "live": [],
+    "auctioning": [
+      {
+        "id": "0x005feac2dab2e77302855f2ddbd1d1129f016891",
+        "auction": {
+          "clearingPrice": "0",
+          "totalBidETH": "0",
+          "bidCount": "0"
+        }
+      },
+      {
+        "id": "0x040f6b9e1a24c4c552c787e974eb7356471dc79f",
+        "auction": {
+          "clearingPrice": "0",
+          "totalBidETH": "0",
+          "bidCount": "0"
+        }
+      },
+      {
+        "id": "0x0482557a96f5ee1f4b1bcdb87364fbc5a4a15022",
+        "auction": {
+          "clearingPrice": "8868195",
+          "totalBidETH": "9.10015528639203919",
+          "bidCount": "1"
+        }
+      },
+      {
+        "id": "0x05a38226e334bb490f74a26b615e2cb0b92d8997",
+        "auction": {
+          "clearingPrice": "8886341",
+          "totalBidETH": "9060.594705179934117488",
+          "bidCount": "2"
+        }
+      },
+      {
+        "id": "0x07fcf2a7eaeb278459d7f384858a4d3adf34af0f",
+        "auction": {
+          "clearingPrice": "0",
+          "totalBidETH": "0",
+          "bidCount": "0"
+        }
+      }
+    ]
+  }
+}

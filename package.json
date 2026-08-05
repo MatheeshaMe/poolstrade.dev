@@ -1,0 +1,24 @@
+{
+  "name": "uniswap-launchpad-analytics",
+  "version": "1.0.2",
+  "description": "Uniswap Launchpad launch detector for Robinhood Chain (4663)",
+  "license": "MIT",
+  "scripts": {
+    "codegen": "graph codegen",
+    "build": "graph build",
+    "login": "goldsky login",
+    "deploy": "graph codegen && graph build && goldsky subgraph deploy uniswap-launchpad-rh/$npm_package_version --path . --tag live",
+    "status": "goldsky subgraph list uniswap-launchpad-rh",
+    "logs": "goldsky subgraph log uniswap-launchpad-rh/$npm_package_version",
+    "validate": "node scripts/validate.mjs",
+    "dashboard": "npm --prefix dashboard run dev",
+    "dashboard:install": "npm --prefix dashboard install"
+  },
+  "dependencies": {
+    "@graphprotocol/graph-cli": "0.79.0",
+    "@graphprotocol/graph-ts": "0.35.1"
+  },
+  "devDependencies": {
+    "@goldskycom/cli": "^13.7.0"
+  }
+}

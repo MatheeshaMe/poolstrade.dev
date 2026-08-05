@@ -1,0 +1,22 @@
+node_modules/
+generated/
+build/
+.DS_Store
+*.log
+research/__pycache__/
+.claude/
+
+# Secrets & local env
+.env
+.env.*
+!.env.example
+dashboard/.env
+dashboard/.env.*
+!dashboard/.env.example
+
+# Build output / local tooling
+dashboard/dist/
+dashboard/.vercel/
+dashboard/tsconfig.tsbuildinfo
+*.tsbuildinfo
+.vercel/

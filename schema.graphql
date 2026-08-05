@@ -1,0 +1,428 @@
+# =============================================================================
+# Uniswap Launchpad — Robinhood Chain (4663)
+# Launch discovery + lifecycle + pricing
+#
+# Design notes:
+#  - Entities that never change after write are `immutable: true` (much cheaper
+#    writes, no historical-version bloat).
+#  - No arrays anywhere: every one-to-many is a `@derivedFrom` reverse lookup.
+#  - Every hot filter field is indexed by graph-node automatically; fields used
+#    for ordering (timestamp, blockNumber) are top-level, never nested.
+# =============================================================================
+
+
+# -----------------------------------------------------------------------------
+# Globals
+# -----------------------------------------------------------------------------
+
+"Singleton (id: \"1\"). Chain-wide counters + the ETH/USD price used for all USD math."
+type Global @entity(immutable: false) {
+  id: ID!
+
+  "Native ETH price in USD, derived from the deepest ETH/USDG v4 reference pool."
+  ethPriceUSD: BigDecimal!
+  "Liquidity reported by the reference pool that currently sets ethPriceUSD."
+  ethPriceRefLiquidity: BigInt!
+  "poolId of the reference pool that currently sets ethPriceUSD."
+  ethPriceRefPool: Bytes
+  "Block at which ethPriceUSD was last refreshed."
+  ethPriceUpdatedAtBlock: BigInt!
+
+  totalLaunches: BigInt!
+  "Launches whose v4 pool is live and tradeable."
+  totalLaunchesLive: BigInt!
+  "Launches currently in a price-discovery auction."
+  totalLaunchesAuctioning: BigInt!
+  totalAuctions: BigInt!
+  totalTokens: BigInt!
+  totalCreators: BigInt!
+  totalSwaps: BigInt!
+  totalVolumeETH: BigDecimal!
+  totalVolumeUSD: BigDecimal!
+}
+
+
+# -----------------------------------------------------------------------------
+# Launch lifecycle
+# -----------------------------------------------------------------------------
+
+enum LaunchStatus {
+  "Token minted through the launcher, not yet handed to a strategy."
+  CREATED
+  "Handed to a strategy; no pool and no auction observed yet."
+  DISTRIBUTED
+  "A continuous clearing auction is running — price discovery in progress."
+  AUCTIONING
+  "v4 pool is initialized and tradeable."
+  LIVE
+  "Strategy migration reverted; funds recovered to the recipient."
+  MIGRATION_FAILED
+  "Distributed via a splitter — tokens sent to recipients, no pool."
+  SPLIT
+}
+
+enum LaunchPath {
+  "Pool initialized in the same transaction as token creation (instant liquidity)."
+  INSTANT
+  "Auction runs first, pool is created later by migrate()."
+  AUCTION
+  "TokenSplitter — no pool."
+  SPLIT
+  UNKNOWN
+}
+
+"""
+One launch == one token that passed through the LiquidityLauncher.
+This is the canonical row a bot should watch.
+id = token address (hex)
+"""
+type Launch @entity(immutable: false) {
+  id: ID!
+
+  token: Token!
+  creator: Creator!
+  "The strategy contract the launcher handed the supply to."
+  strategy: Bytes
+  "Which lifecycle shape this launch took."
+  path: LaunchPath!
+  status: LaunchStatus!
+
+  # --- discovery (written the instant the launch is seen) ---
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+  createdAtTx: Bytes!
+  "Log index of the launcher's TokenCreated — orders launches inside one block."
+  createdAtLogIndex: BigInt!
+
+  # --- distribution ---
+  "Supply handed to the strategy, raw units."
+  distributedAmount: BigInt!
+  distributedAtBlock: BigInt
+  distributedAtTimestamp: BigInt
+
+  # --- auction leg (null for INSTANT launches) ---
+  auction: Auction
+
+  # --- pool leg ---
+  pool: Pool
+  "Block the pool became tradeable. Equal to createdAtBlock for INSTANT launches."
+  liquidityActiveAtBlock: BigInt
+  liquidityActiveAtTimestamp: BigInt
+  "Recipient of the LP position NFT (usually the creator or a fee locker)."
+  positionRecipient: Bytes
+
+  # --- trading ---
+  "True once at least one swap has hit the pool."
+  hasTraded: Boolean!
+  firstSwapAtBlock: BigInt
+  firstSwapAtTimestamp: BigInt
+  "Blocks between the pool going live and the first swap."
+  blocksToFirstSwap: BigInt
+
+  # --- failure ---
+  migrationFailedReason: Bytes
+
+  updatedAtBlock: BigInt!
+  updatedAtTimestamp: BigInt!
+
+  events: [LaunchEvent!]! @derivedFrom(field: "launch")
+}
+
+
+# -----------------------------------------------------------------------------
+# Token
+# -----------------------------------------------------------------------------
+
+"id = token address (hex)"
+type Token @entity(immutable: false) {
+  id: ID!
+  address: Bytes!
+
+  "Null when the metadata call reverted — indexing never fails on a bad token."
+  name: String
+  symbol: String
+  decimals: Int
+  totalSupply: BigInt
+
+  "From UERC20Factory.TokenCreated metadata — free, no contract call."
+  description: String
+  website: String
+  image: String
+
+  launch: Launch @derivedFrom(field: "token")
+  creator: Creator!
+
+  firstSeenBlock: BigInt!
+  firstSeenTimestamp: BigInt!
+
+  # --- pricing (updated on every swap in its launch pool) ---
+  priceETH: BigDecimal!
+  priceUSD: BigDecimal!
+  "totalSupply * priceUSD. Fully-diluted, since launch supply is fully minted."
+  marketCapUSD: BigDecimal!
+  "Price at the moment the pool was initialized."
+  initialPriceETH: BigDecimal!
+  initialPriceUSD: BigDecimal!
+  "Multiple of the initial price. 1.0 == flat since launch."
+  priceMultiple: BigDecimal!
+  "All-time-high price in USD since launch."
+  athPriceUSD: BigDecimal!
+  athAtTimestamp: BigInt
+
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+  txCount: BigInt!
+  buyCount: BigInt!
+  sellCount: BigInt!
+  "Distinct addresses that have swapped this token."
+  uniqueTraders: BigInt!
+}
+
+"id = creator address (hex)"
+type Creator @entity(immutable: false) {
+  id: ID!
+  address: Bytes!
+  launchCount: BigInt!
+  "Launches by this creator whose pool went live."
+  liveLaunchCount: BigInt!
+  firstLaunchTimestamp: BigInt!
+  lastLaunchTimestamp: BigInt!
+  totalVolumeUSD: BigDecimal!
+
+  launches: [Launch!]! @derivedFrom(field: "creator")
+  tokens: [Token!]! @derivedFrom(field: "creator")
+}
+
+
+# -----------------------------------------------------------------------------
+# Uniswap v4 pool
+# -----------------------------------------------------------------------------
+
+"id = v4 poolId (bytes32 hex)"
+type Pool @entity(immutable: false) {
+  id: ID!
+  poolId: Bytes!
+
+  launch: Launch @derivedFrom(field: "pool")
+  token: Token
+
+  currency0: Bytes!
+  currency1: Bytes!
+  fee: Int!
+  tickSpacing: Int!
+  hooks: Bytes!
+  "True when currency0 is native ETH (0x0). Native is always currency0 when present."
+  isNativeQuote: Boolean!
+  "Which side of the pair is the launched token: 0 or 1."
+  tokenIsCurrency: Int!
+
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+  createdAtTx: Bytes!
+  initialized: Boolean!
+
+  sqrtPriceX96: BigInt!
+  tick: Int!
+  liquidity: BigInt!
+
+  "Token amount deposited at launch, decimal-adjusted."
+  initialLiquidityToken: BigDecimal!
+  "Quote-currency amount deposited at launch, decimal-adjusted."
+  initialLiquidityQuote: BigDecimal!
+  initialLiquidityUSD: BigDecimal!
+
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+  feesUSD: BigDecimal!
+  txCount: BigInt!
+
+  swaps: [Swap!]! @derivedFrom(field: "pool")
+}
+
+
+# -----------------------------------------------------------------------------
+# Continuous clearing auction (price discovery before the pool exists)
+# -----------------------------------------------------------------------------
+
+enum AuctionStatus {
+  RUNNING
+  MIGRATED
+  MIGRATION_FAILED
+}
+
+"id = auction contract address (hex)"
+type Auction @entity(immutable: false) {
+  id: ID!
+  address: Bytes!
+  factory: Bytes!
+
+  token: Token
+  launch: Launch @derivedFrom(field: "auction")
+  status: AuctionStatus!
+
+  "Token supply allocated to the auction, raw units."
+  tokenAmount: BigInt!
+  createdAtBlock: BigInt!
+  createdAtTimestamp: BigInt!
+  createdAtTx: Bytes!
+
+  "Latest clearing price reported by the auction, raw units."
+  clearingPrice: BigInt!
+  clearingTick: BigInt!
+  clearingPriceUpdatedAt: BigInt
+
+  "Sum of all live bid amounts, in quote-currency raw units."
+  totalBidAmount: BigInt!
+  "Same, decimal-adjusted to ETH."
+  totalBidETH: BigDecimal!
+  totalBidUSD: BigDecimal!
+  bidCount: BigInt!
+  exitCount: BigInt!
+  uniqueBidders: BigInt!
+
+  lastBidAtBlock: BigInt
+  lastBidAtTimestamp: BigInt
+
+  bids: [Bid!]! @derivedFrom(field: "auction")
+}
+
+"Immutable append-only log of auction bid activity. id = txHash-logIndex"
+type Bid @entity(immutable: true) {
+  id: ID!
+  auction: Auction!
+  bidder: Bytes!
+  "SUBMITTED | EXITED | CLAIMED"
+  kind: String!
+  tick: BigInt!
+  amount: BigInt!
+  amountETH: BigDecimal!
+  amountUSD: BigDecimal!
+  "Shares for SUBMITTED, refund for EXITED, 0 for CLAIMED."
+  extra: BigInt!
+
+  blockNumber: BigInt!
+  timestamp: BigInt!
+  transactionHash: Bytes!
+  logIndex: BigInt!
+}
+
+"A distinct address that has bid in a given auction. id = auction-bidder"
+type AuctionBidder @entity(immutable: false) {
+  id: ID!
+  auction: Auction!
+  bidder: Bytes!
+  totalAmount: BigInt!
+  bidCount: BigInt!
+}
+
+
+# -----------------------------------------------------------------------------
+# Trading
+# -----------------------------------------------------------------------------
+
+"Immutable. Only swaps in launchpad pools are stored. id = txHash-logIndex"
+type Swap @entity(immutable: true) {
+  id: ID!
+  pool: Pool!
+  token: Token!
+  launch: Launch!
+
+  sender: Bytes!
+  origin: Bytes!
+  "True when the swapper received the launched token."
+  isBuy: Boolean!
+
+  amount0: BigInt!
+  amount1: BigInt!
+  "Absolute quote-currency amount moved, decimal-adjusted."
+  amountQuote: BigDecimal!
+  "Absolute launched-token amount moved, decimal-adjusted."
+  amountToken: BigDecimal!
+  amountETH: BigDecimal!
+  amountUSD: BigDecimal!
+
+  "Token price implied by this swap's post-trade sqrtPriceX96."
+  priceETH: BigDecimal!
+  priceUSD: BigDecimal!
+  sqrtPriceX96: BigInt!
+  tick: Int!
+  liquidity: BigInt!
+  fee: Int!
+
+  blockNumber: BigInt!
+  timestamp: BigInt!
+  transactionHash: Bytes!
+  logIndex: BigInt!
+}
+
+"A distinct address that has swapped a given token. id = token-trader"
+type TokenTrader @entity(immutable: false) {
+  id: ID!
+  token: Token!
+  trader: Bytes!
+  swapCount: BigInt!
+  volumeUSD: BigDecimal!
+  firstSwapTimestamp: BigInt!
+}
+
+
+# -----------------------------------------------------------------------------
+# Raw event log — lets you replay any launch exactly as it happened
+# -----------------------------------------------------------------------------
+
+"id = txHash-logIndex"
+type LaunchEvent @entity(immutable: true) {
+  id: ID!
+  launch: Launch
+  token: Token
+
+  "e.g. TokenCreated, TokenDistributed, TokenLaunched, Migrated, BidSubmitted."
+  eventName: String!
+  "Contract that emitted it."
+  emitter: Bytes!
+  "JSON object of the decoded arguments."
+  jsonArguments: String!
+
+  blockNumber: BigInt!
+  timestamp: BigInt!
+  transactionHash: Bytes!
+  logIndex: BigInt!
+}
+
+
+# -----------------------------------------------------------------------------
+# Time series
+# -----------------------------------------------------------------------------
+
+"id = dayStartTimestamp / 86400"
+type LaunchpadDayData @entity(immutable: false) {
+  id: ID!
+  date: Int!
+  launchCount: BigInt!
+  liveLaunchCount: BigInt!
+  auctionCount: BigInt!
+  newCreators: BigInt!
+  swapCount: BigInt!
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+}
+
+"id = tokenAddress-hourIndex"
+type TokenHourData @entity(immutable: false) {
+  id: ID!
+  periodStartUnix: Int!
+  token: Token!
+
+  openUSD: BigDecimal!
+  highUSD: BigDecimal!
+  lowUSD: BigDecimal!
+  closeUSD: BigDecimal!
+  priceETH: BigDecimal!
+
+  volumeToken: BigDecimal!
+  volumeETH: BigDecimal!
+  volumeUSD: BigDecimal!
+  txCount: BigInt!
+  buyCount: BigInt!
+  sellCount: BigInt!
+}

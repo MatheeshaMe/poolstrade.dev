@@ -1,0 +1,340 @@
+####################################################################
+# Alpha query pack — high-signal filters for bots & the dashboard.
+# Endpoint (private): project subgraph uniswap-launchpad-rh/1.0.2
+# Needs: Authorization: Bearer <goldsky-api-token>
+####################################################################
+
+# ------------------------------------------------------------------
+# A1. Sync health — always run first. If not at head, "newest" is a lie.
+# ------------------------------------------------------------------
+query AlphaHealth {
+  _meta { block { number timestamp } hasIndexingErrors }
+  global(id: "1") {
+    ethPriceUSD
+    ethPriceUpdatedAtBlock
+    totalLaunches
+    totalLaunchesLive
+    totalLaunchesAuctioning
+    totalAuctions
+    totalCreators
+    totalSwaps
+    totalVolumeUSD
+  }
+}
+
+# ------------------------------------------------------------------
+# A2. HOTTEST running auctions — earliest measurable demand.
+#     Rank by capital committed, not by creation time.
+# ------------------------------------------------------------------
+query AlphaHotAuctions {
+  auctions(
+    first: 50
+    where: { status: RUNNING, bidCount_gt: "0" }
+    orderBy: totalBidUSD
+    orderDirection: desc
+  ) {
+    id
+    totalBidETH
+    totalBidUSD
+    bidCount
+    exitCount
+    uniqueBidders
+    clearingPrice
+    clearingTick
+    lastBidAtTimestamp
+    token { id symbol name image priceUSD marketCapUSD }
+    launch {
+      id
+      createdAtTimestamp
+      creator { id launchCount liveLaunchCount totalVolumeUSD }
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# A3. Auction crowdedness — many bidders, few exits = sticky demand.
+# ------------------------------------------------------------------
+query AlphaStickyAuctions {
+  auctions(
+    first: 50
+    where: { status: RUNNING, uniqueBidders_gt: "3" }
+    orderBy: uniqueBidders
+    orderDirection: desc
+  ) {
+    id
+    uniqueBidders
+    bidCount
+    exitCount
+    totalBidUSD
+    token { symbol name }
+    launch { creator { id launchCount totalVolumeUSD } }
+  }
+}
+
+# ------------------------------------------------------------------
+# A4. Just went LIVE and already traded — graduation + first flow.
+# ------------------------------------------------------------------
+query AlphaJustGraduated {
+  launches(
+    first: 50
+    where: { status: LIVE, hasTraded: true }
+    orderBy: firstSwapAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    path
+    liquidityActiveAtBlock
+    firstSwapAtBlock
+    blocksToFirstSwap
+    token {
+      symbol
+      name
+      priceUSD
+      marketCapUSD
+      volumeUSD
+      priceMultiple
+      buyCount
+      sellCount
+      uniqueTraders
+    }
+    pool { initialLiquidityQuote initialLiquidityUSD volumeUSD fee hooks }
+    creator { id launchCount liveLaunchCount totalVolumeUSD }
+  }
+}
+
+# ------------------------------------------------------------------
+# A5. Fast fills — pool live → first swap in ≤ 50 blocks (~5s on RH).
+# ------------------------------------------------------------------
+query AlphaFastFills {
+  launches(
+    first: 50
+    where: { hasTraded: true, blocksToFirstSwap_lte: "50" }
+    orderBy: firstSwapAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    blocksToFirstSwap
+    path
+    token { symbol priceUSD marketCapUSD volumeUSD uniqueTraders }
+    creator { id launchCount totalVolumeUSD }
+  }
+}
+
+# ------------------------------------------------------------------
+# A6. Buy-heavy tape — more buys than sells, real volume.
+# ------------------------------------------------------------------
+query AlphaBuyPressure {
+  tokens(
+    first: 50
+    where: { volumeUSD_gt: "1000", buyCount_gt: "10" }
+    orderBy: volumeUSD
+    orderDirection: desc
+  ) {
+    id
+    symbol
+    name
+    priceUSD
+    marketCapUSD
+    volumeUSD
+    priceMultiple
+    buyCount
+    sellCount
+    uniqueTraders
+    athPriceUSD
+    launch { status path createdAtTimestamp creator { id launchCount } }
+  }
+}
+
+# ------------------------------------------------------------------
+# A7. Multiples since launch (need tx activity so dust doesn't dominate).
+# ------------------------------------------------------------------
+query AlphaTopMultiples {
+  tokens(
+    first: 50
+    where: { txCount_gt: "10" }
+    orderBy: priceMultiple
+    orderDirection: desc
+  ) {
+    symbol
+    name
+    priceUSD
+    initialPriceUSD
+    priceMultiple
+    athPriceUSD
+    marketCapUSD
+    volumeUSD
+    uniqueTraders
+    launch { status createdAtTimestamp }
+  }
+}
+
+# ------------------------------------------------------------------
+# A8. Serial creators with volume — skip spam farms (high count, $0 vol).
+# ------------------------------------------------------------------
+query AlphaCreatorsWorthWatching {
+  creators(
+    first: 50
+    where: { launchCount_gt: "1", totalVolumeUSD_gt: "1000" }
+    orderBy: totalVolumeUSD
+    orderDirection: desc
+  ) {
+    id
+    launchCount
+    liveLaunchCount
+    totalVolumeUSD
+    firstLaunchTimestamp
+    lastLaunchTimestamp
+    launches(first: 5, orderBy: createdAtTimestamp, orderDirection: desc) {
+      id
+      status
+      path
+      token { symbol marketCapUSD volumeUSD priceMultiple }
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# A9. Creator just launched again — watchlist hit.
+# ------------------------------------------------------------------
+query AlphaCreatorWatch($creator: ID!) {
+  creator(id: $creator) {
+    id
+    launchCount
+    liveLaunchCount
+    totalVolumeUSD
+    launches(orderBy: createdAtTimestamp, orderDirection: desc, first: 20) {
+      id
+      status
+      path
+      createdAtTimestamp
+      hasTraded
+      blocksToFirstSwap
+      token {
+        symbol
+        name
+        priceUSD
+        marketCapUSD
+        volumeUSD
+        priceMultiple
+        uniqueTraders
+      }
+      auction { totalBidUSD bidCount uniqueBidders status }
+      pool { volumeUSD initialLiquidityQuote }
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# A10. Instant path, no ETH floor — single-sided open (buyer-funded).
+# ------------------------------------------------------------------
+query AlphaSingleSidedLive {
+  launches(
+    first: 50
+    where: { status: LIVE, path: INSTANT }
+    orderBy: liquidityActiveAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    liquidityActiveAtTimestamp
+    hasTraded
+    blocksToFirstSwap
+    token { symbol priceUSD marketCapUSD volumeUSD uniqueTraders }
+    pool { initialLiquidityQuote initialLiquidityToken initialLiquidityUSD volumeUSD }
+    creator { id launchCount totalVolumeUSD }
+  }
+}
+
+# ------------------------------------------------------------------
+# A11. Migration failures — avoid these creators / strategies next time.
+# ------------------------------------------------------------------
+query AlphaMigrationFails {
+  launches(
+    first: 50
+    where: { status: MIGRATION_FAILED }
+    orderBy: updatedAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    updatedAtTimestamp
+    migrationFailedReason
+    strategy
+    token { symbol name }
+    creator { id launchCount totalVolumeUSD }
+    auction { totalBidETH bidCount uniqueBidders }
+  }
+}
+
+# ------------------------------------------------------------------
+# A12. Whale prints on a token — large USD swaps, newest first.
+# ------------------------------------------------------------------
+query AlphaWhalePrints($minUsd: BigDecimal! = "500") {
+  swaps(
+    first: 100
+    where: { amountUSD_gt: $minUsd }
+    orderBy: timestamp
+    orderDirection: desc
+  ) {
+    isBuy
+    origin
+    amountUSD
+    amountETH
+    amountToken
+    priceUSD
+    timestamp
+    transactionHash
+    token { id symbol name marketCapUSD }
+    launch { id status creator { id } }
+  }
+}
+
+# ------------------------------------------------------------------
+# A13. Daily pulse — launchpad activity trend.
+# ------------------------------------------------------------------
+query AlphaDailyPulse {
+  launchpadDayDatas(orderBy: date, orderDirection: desc, first: 30) {
+    date
+    launchCount
+    liveLaunchCount
+    auctionCount
+    newCreators
+    swapCount
+    volumeETH
+    volumeUSD
+  }
+}
+
+# ------------------------------------------------------------------
+# A14. Bot poll — newest launches only (use after sync is at head).
+# ------------------------------------------------------------------
+query AlphaNewest($afterBlock: BigInt! = "0") {
+  launches(
+    first: 50
+    where: { createdAtBlock_gt: $afterBlock }
+    orderBy: createdAtBlock
+    orderDirection: asc
+  ) {
+    id
+    status
+    path
+    createdAtBlock
+    createdAtLogIndex
+    createdAtTimestamp
+    createdAtTx
+    liquidityActiveAtBlock
+    hasTraded
+    strategy
+    positionRecipient
+    creator { id launchCount liveLaunchCount totalVolumeUSD }
+    token {
+      symbol
+      name
+      image
+      priceUSD
+      marketCapUSD
+      volumeUSD
+      priceMultiple
+    }
+    pool { id fee hooks initialLiquidityQuote liquidity }
+    auction { id status totalBidUSD bidCount uniqueBidders }
+  }
+}

@@ -1,0 +1,413 @@
+####################################################################
+# Uniswap Launchpad — Robinhood Chain (4663)
+# Example queries. Paste into the Goldsky GraphQL playground.
+####################################################################
+
+# ------------------------------------------------------------------
+# 1. THE BOT QUERY — newest launches, everything needed to act.
+#    Poll this on an interval; `createdAtLogIndex` breaks ties inside
+#    a block so you never re-process or skip a launch.
+# ------------------------------------------------------------------
+query NewestLaunches {
+  launches(
+    first: 50
+    orderBy: createdAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    status
+    path
+    createdAtBlock
+    createdAtTimestamp
+    createdAtTx
+    createdAtLogIndex
+    liquidityActiveAtBlock
+    hasTraded
+    blocksToFirstSwap
+    strategy
+    positionRecipient
+    creator { id launchCount liveLaunchCount }
+    token {
+      name
+      symbol
+      decimals
+      totalSupply
+      image
+      description
+      priceETH
+      priceUSD
+      marketCapUSD
+      priceMultiple
+      volumeUSD
+      buyCount
+      sellCount
+      uniqueTraders
+    }
+    pool {
+      id
+      fee
+      tickSpacing
+      hooks
+      isNativeQuote
+      initialLiquidityToken
+      initialLiquidityQuote
+      initialLiquidityUSD
+      liquidity
+      volumeUSD
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# 2. Incremental polling — strictly after the last launch you saw.
+#    Cursor on (block, logIndex), never on timestamp alone.
+# ------------------------------------------------------------------
+query LaunchesSince($block: BigInt!) {
+  launches(
+    first: 100
+    where: { createdAtBlock_gt: $block }
+    orderBy: createdAtBlock
+    orderDirection: asc
+  ) {
+    id
+    createdAtBlock
+    createdAtLogIndex
+    status
+    token { symbol name priceUSD marketCapUSD }
+  }
+}
+
+# ------------------------------------------------------------------
+# 3. Launches in the last hour
+# ------------------------------------------------------------------
+query LaunchesLastHour($since: BigInt!) {
+  launches(
+    where: { createdAtTimestamp_gt: $since }
+    orderBy: createdAtTimestamp
+    orderDirection: desc
+    first: 200
+  ) {
+    id
+    status
+    createdAtTimestamp
+    token { symbol name marketCapUSD priceMultiple }
+  }
+}
+
+# ------------------------------------------------------------------
+# 4. Launches by creator
+# ------------------------------------------------------------------
+query LaunchesByCreator($creator: String!) {
+  launches(
+    where: { creator: $creator }
+    orderBy: createdAtTimestamp
+    orderDirection: desc
+  ) {
+    id
+    status
+    createdAtTimestamp
+    token { symbol name priceUSD marketCapUSD volumeUSD }
+  }
+}
+
+# ------------------------------------------------------------------
+# 5. Creator reputation — has this deployer shipped before?
+#    A creator with many launches and zero volume is a serial spammer.
+# ------------------------------------------------------------------
+query CreatorLookup($creator: ID!) {
+  creator(id: $creator) {
+    id
+    launchCount
+    liveLaunchCount
+    totalVolumeUSD
+    firstLaunchTimestamp
+    lastLaunchTimestamp
+    launches(orderBy: createdAtTimestamp, orderDirection: desc, first: 20) {
+      id
+      status
+      token { symbol marketCapUSD priceMultiple }
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# 6. Launches WITHOUT a pool — still in auction, or never made it.
+# ------------------------------------------------------------------
+query LaunchesWithoutPool {
+  launches(
+    where: { pool: null }
+    orderBy: createdAtTimestamp
+    orderDirection: desc
+    first: 100
+  ) {
+    id
+    status
+    path
+    createdAtTimestamp
+    token { symbol name }
+    auction {
+      id
+      status
+      clearingPrice
+      totalBidETH
+      totalBidUSD
+      bidCount
+      uniqueBidders
+      lastBidAtTimestamp
+    }
+  }
+}
+
+# ------------------------------------------------------------------
+# 7. Launches WITH a live pool, biggest first
+# ------------------------------------------------------------------
+query LiveLaunches {
+  launches(
+    where: { status: LIVE }
+    orderBy: liquidityActiveAtTimestamp
+    orderDirection: desc
+    first: 100
+  ) {
+    id
+    liquidityActiveAtTimestamp
+    hasTraded
+    token { symbol name priceUSD marketCapUSD volumeUSD uniqueTraders }
+    pool { id fee hooks initialLiquidityUSD liquidity }
+  }
+}
+
+# ------------------------------------------------------------------
+# 8. Launches by hook / by fee tier
+# ------------------------------------------------------------------
+query LaunchesByHook($hook: Bytes!) {
+  pools(where: { hooks: $hook }, first: 100) {
+    id
+    fee
+    tickSpacing
+    hooks
+    createdAtTimestamp
+    token { symbol name priceUSD }
+    launch { id status creator { id } }
+  }
+}
+
+query LaunchesByFeeTier($fee: Int!) {
+  pools(
+    where: { fee: $fee }
+    orderBy: createdAtTimestamp
+    orderDirection: desc
+    first: 100
+  ) {
+    id
+    fee
+    tickSpacing
+    volumeUSD
+    token { symbol name marketCapUSD }
+    launch { id status }
+  }
+}
+
+# ------------------------------------------------------------------
+# 9. Direct lookups
+# ------------------------------------------------------------------
+query LaunchByToken($token: ID!) {
+  launch(id: $token) {
+    id
+    status
+    path
+    createdAtTx
+    strategy
+    token { name symbol decimals totalSupply image description }
+    pool { id currency0 currency1 fee tickSpacing hooks sqrtPriceX96 tick }
+    auction { id status clearingPrice totalBidETH bidCount }
+    events(orderBy: logIndex) { eventName emitter jsonArguments logIndex }
+  }
+}
+
+query PoolLookup($poolId: ID!) {
+  pool(id: $poolId) {
+    id
+    currency0
+    currency1
+    fee
+    tickSpacing
+    hooks
+    sqrtPriceX96
+    tick
+    liquidity
+    volumeUSD
+    txCount
+    token { symbol name priceUSD }
+    launch { id status creator { id } }
+  }
+}
+
+# ------------------------------------------------------------------
+# 10. Raw event replay — reconstruct a launch exactly as it happened
+# ------------------------------------------------------------------
+query RawEvents($token: String!) {
+  launchEvents(
+    where: { launch: $token }
+    orderBy: logIndex
+    orderDirection: asc
+    first: 200
+  ) {
+    eventName
+    emitter
+    jsonArguments
+    blockNumber
+    timestamp
+    transactionHash
+    logIndex
+  }
+}
+
+# ------------------------------------------------------------------
+# 11. PRICING — biggest movers since launch
+# ------------------------------------------------------------------
+query TopMovers {
+  tokens(
+    where: { txCount_gt: "10" }
+    orderBy: priceMultiple
+    orderDirection: desc
+    first: 50
+  ) {
+    symbol
+    name
+    priceUSD
+    initialPriceUSD
+    priceMultiple
+    athPriceUSD
+    marketCapUSD
+    volumeUSD
+    buyCount
+    sellCount
+    uniqueTraders
+    launch { createdAtTimestamp status }
+  }
+}
+
+query TopByVolume {
+  tokens(orderBy: volumeUSD, orderDirection: desc, first: 50) {
+    symbol
+    name
+    volumeUSD
+    volumeETH
+    marketCapUSD
+    priceUSD
+    uniqueTraders
+  }
+}
+
+# ------------------------------------------------------------------
+# 12. AUCTIONS — demand forming before a pool exists.
+#     This is the earliest quantitative signal in the whole system.
+# ------------------------------------------------------------------
+query HottestRunningAuctions {
+  auctions(
+    where: { status: RUNNING }
+    orderBy: totalBidUSD
+    orderDirection: desc
+    first: 50
+  ) {
+    id
+    status
+    tokenAmount
+    clearingPrice
+    clearingTick
+    totalBidETH
+    totalBidUSD
+    bidCount
+    exitCount
+    uniqueBidders
+    lastBidAtTimestamp
+    token { symbol name image }
+    launch { id createdAtTimestamp creator { id launchCount } }
+  }
+}
+
+query AuctionBidFlow($auction: String!) {
+  bids(
+    where: { auction: $auction }
+    orderBy: timestamp
+    orderDirection: desc
+    first: 100
+  ) {
+    kind
+    bidder
+    tick
+    amountETH
+    amountUSD
+    timestamp
+    transactionHash
+  }
+}
+
+# ------------------------------------------------------------------
+# 13. Trade tape for one token
+# ------------------------------------------------------------------
+query TokenTrades($token: String!) {
+  swaps(
+    where: { token: $token }
+    orderBy: timestamp
+    orderDirection: desc
+    first: 100
+  ) {
+    isBuy
+    origin
+    amountToken
+    amountETH
+    amountUSD
+    priceUSD
+    tick
+    timestamp
+    transactionHash
+  }
+}
+
+query TokenCandles($token: String!) {
+  tokenHourDatas(
+    where: { token: $token }
+    orderBy: periodStartUnix
+    orderDirection: desc
+    first: 168
+  ) {
+    periodStartUnix
+    openUSD
+    highUSD
+    lowUSD
+    closeUSD
+    volumeUSD
+    buyCount
+    sellCount
+  }
+}
+
+# ------------------------------------------------------------------
+# 14. Health / totals — confirms the ETH price feed is live
+# ------------------------------------------------------------------
+query Health {
+  global(id: "1") {
+    ethPriceUSD
+    ethPriceRefPool
+    ethPriceRefLiquidity
+    ethPriceUpdatedAtBlock
+    totalLaunches
+    totalLaunchesLive
+    totalLaunchesAuctioning
+    totalAuctions
+    totalCreators
+    totalSwaps
+    totalVolumeUSD
+  }
+  launchpadDayDatas(orderBy: date, orderDirection: desc, first: 14) {
+    date
+    launchCount
+    liveLaunchCount
+    auctionCount
+    newCreators
+    swapCount
+    volumeUSD
+  }
+  _meta { block { number timestamp } hasIndexingErrors }
+}
