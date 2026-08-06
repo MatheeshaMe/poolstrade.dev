@@ -69,6 +69,12 @@ export type ProxyHealth = {
   /** Which indexer is serving: set by INDEXER_PROVIDER on the server. */
   provider?: "goldsky" | "envio";
   error?: string;
+  /**
+   * ws:// or wss:// endpoint for live subscriptions, or "" when the server did
+   * not opt in via LIVE_WS_ENDPOINT. Empty means the dashboard stays on its
+   * 15s poll — see readProxyEnv for why this is not on by default.
+   */
+  liveEndpoint?: string;
 };
 
 export async function fetchProxyHealth(): Promise<ProxyHealth> {

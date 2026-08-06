@@ -1,18 +1,124 @@
-:root {
-  --bg: #f6f6f4;
+/* ---------------------------------------------------------------------------
+ * Palette — "phosphor terminal".
+ *
+ * The lineage is the amber trading terminal, not the neon crypto dashboard.
+ * That gives us a split most of this genre doesn't make, and it is the whole
+ * reason the screen stays readable:
+ *
+ *   amber  = chrome. Focus, the live pip, the active tab, the selected window.
+ *   mint   = money made.  coral = money lost.  Nothing else may use them.
+ *
+ * When green is both "the brand" and "up", every green pixel competes with
+ * every other one and the eye stops trusting any of them. Here, a green thing
+ * on screen always means someone made money.
+ *
+ * Two rules on the dark values, worth not "fixing" later:
+ *
+ *   1. The background is #070910, not #000. Pure black next to bright text
+ *      maximises contrast, which sounds good and is actually what makes eyes
+ *      ache over hours — the halation around glyphs is worst at the extreme.
+ *      It is blue-shifted rather than neutral so the amber reads warm against
+ *      it without either one being loud.
+ *   2. The foreground is #e4e9f0, not #fff. Same reason from the other side.
+ *
+ * Steady-state colour stays deliberately calm — the energy in this design
+ * lives in *time*, not saturation. Events arrive bright and decay (see the
+ * phosphor section at the bottom). That is what makes it watchable for an
+ * hour instead of exhausting after one minute.
+ * ------------------------------------------------------------------------- */
+
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #070910;
+  --surface: #0d1017;
+  --surface-alt: #131822;
+  --ink: #e4e9f0;
+  --muted: #8792a3;
+  --faint: #5a6473;
+  --line: #191f2a;
+  --line-strong: #28313f;
+  --accent: #f2b544;
+  --accent-soft: rgba(242, 181, 68, 0.13);
+  --accent-line: rgba(242, 181, 68, 0.42);
+  --good: #46cf9b;
+  --good-bg: rgba(70, 207, 155, 0.12);
+  --good-line: rgba(70, 207, 155, 0.38);
+  --warn: #f2b544;
+  --warn-bg: rgba(242, 181, 68, 0.12);
+  --bad: #ff6b7a;
+  --bad-bg: rgba(255, 107, 122, 0.12);
+  --bad-line: rgba(255, 107, 122, 0.34);
+  --track: #171d27;
+  --scrim: rgba(2, 3, 6, 0.72);
+  /* Peak of the phosphor decay, not a flat fill — see @keyframes phosphor-*. */
+  --flash-buy: rgba(70, 207, 155, 0.26);
+  --flash-sell: rgba(255, 107, 122, 0.24);
+  /* The 1px top highlight that gives panels an edge instead of a border. */
+  --rim: rgba(255, 255, 255, 0.045);
+}
+
+/* Light is the daytime read of the same idea: paper-warm rather than blue, so
+   the amber still belongs, with the semantics darkened for contrast on white. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f6f4ef;
   --surface: #ffffff;
-  --ink: #111111;
-  --muted: #6b6b6b;
-  --faint: #9a9a9a;
-  --line: #e8e8e4;
-  --line-strong: #d4d4ce;
-  --accent: #111111;
-  --good: #1a7f4b;
-  --warn: #9a6700;
-  --bad: #b42318;
+  --surface-alt: #faf8f3;
+  --ink: #16181d;
+  --muted: #5c6570;
+  --faint: #8a929c;
+  --line: #e6e2d9;
+  --line-strong: #cfcabd;
+  --accent: #9a6a00;
+  --accent-soft: rgba(154, 106, 0, 0.1);
+  --accent-line: rgba(154, 106, 0, 0.35);
+  --good: #06775a;
+  --good-bg: rgba(6, 119, 90, 0.1);
+  --good-line: rgba(6, 119, 90, 0.32);
+  --warn: #8a5a00;
+  --warn-bg: rgba(138, 90, 0, 0.11);
+  --bad: #c02a37;
+  --bad-bg: rgba(192, 42, 55, 0.09);
+  --bad-line: rgba(192, 42, 55, 0.3);
+  --track: #edeae2;
+  --scrim: rgba(30, 26, 18, 0.3);
+  --flash-buy: rgba(6, 119, 90, 0.16);
+  --flash-sell: rgba(192, 42, 55, 0.14);
+  --rim: rgba(0, 0, 0, 0.04);
+}
+
+:root {
   --radius: 10px;
-  --font: "DM Sans", system-ui, sans-serif;
+  /* Prose sans is the system face on purpose: two monos already carry the
+     voice, and a third downloaded family would only soften them. */
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, monospace;
+  --display: "Azeret Mono", "IBM Plex Mono", ui-monospace, monospace;
+  /* One decay curve for every live event on the screen, so a swap in the tape
+     and a swap in a table die out in visible lockstep. */
+  --decay: 1.6s cubic-bezier(0.2, 0.9, 0.35, 1) both;
+}
+
+/* Only animate the repaint when the user actually flips the switch, so the
+   first paint on load is not a fade from the wrong theme. */
+:root[data-theme-ready] body,
+:root[data-theme-ready] .panel,
+:root[data-theme-ready] .data tbody tr {
+  transition:
+    background-color 0.22s ease,
+    color 0.22s ease,
+    border-color 0.22s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 *,
@@ -34,6 +140,8 @@ body {
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* Every figure on this screen sits in a column under another figure. */
+  font-variant-numeric: tabular-nums;
 }
 
 button,
@@ -45,108 +153,525 @@ a {
   color: inherit;
 }
 
-.app {
-  max-width: 1120px;
-  margin: 0 auto;
-  padding: 32px 24px 80px;
+/* One amber ring, everywhere, for keyboard users only — the app had no visible
+   focus state at all before, which made the whole thing untabbable. */
+:where(button, a, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
-.brand {
+/* ---------------------------------------------------------------------------
+ * Shell
+ *
+ * A terminal, not a document: sticky chrome at the top, a scrolling work area,
+ * and a live rail pinned to the right. The old layout centred a logo, a
+ * tagline, a search box and a tab strip in a 1120px column — four stacked
+ * full-width rows before a single number appeared. This gives that vertical
+ * space back to the market.
+ * ------------------------------------------------------------------------- */
+
+.app {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.chrome {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(14px) saturate(140%);
+  border-bottom: 1px solid var(--line);
+}
+
+.chrome-in {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 52px;
+  padding: 0 18px;
+}
+
+.mark {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  flex: none;
+  user-select: none;
+}
+
+.wordmark {
+  font-family: var(--display);
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.05em;
+}
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tabs button {
+  appearance: none;
+  background: none;
+  border: none;
+  border-radius: 7px;
+  padding: 6px 11px;
+  color: var(--faint);
+  cursor: pointer;
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.tabs button:hover {
+  color: var(--ink);
+  background: var(--surface-alt);
+}
+
+.tabs button.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.chrome-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+/* The chain's heartbeat, reduced to what changes: the pip, the block, the ETH
+   price. "healthy" and "proxy ok" are gone — a status that always reads OK is
+   a status nobody reads. `.tick-warn` is the only thing that speaks up. */
+.tick {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+
+.tick-block {
+  color: var(--muted);
+}
+
+.tick-eth {
+  color: var(--ink);
+}
+
+.tick-warn {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--bad);
+  background: var(--bad-bg);
+  border: 1px solid var(--bad-line);
+  border-radius: 999px;
+  padding: 4px 9px;
+}
+
+.shell {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 316px;
+  align-items: start;
+  gap: 18px;
+  padding: 18px;
+  max-width: 1720px;
+  margin: 0 auto;
+}
+
+.main {
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 18px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Live rail
+ * ------------------------------------------------------------------------- */
+
+.rail {
+  position: sticky;
+  top: 70px;
+  max-height: calc(100dvh - 88px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top-color: var(--rim);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.rail-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 28px;
+  gap: 8px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
 }
 
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
-  border: 2px solid var(--ink);
-  display: grid;
-  place-items: center;
-  font-family: var(--mono);
-  font-weight: 600;
-  font-size: 13px;
-  letter-spacing: -0.02em;
-}
-
-.brand h1 {
+.rail-head h2 {
   margin: 0;
-  font-size: 22px;
+  flex: 1;
+  font-family: var(--display);
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.03em;
 }
 
-.brand p {
-  margin: 0;
-  color: var(--muted);
-  font-size: 13px;
+.rail-count {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
 }
 
-.search-wrap {
+.rail .tape {
+  max-height: none;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+
+
+
+/* ---------------------------------------------------------------------------
+ * Vitals strip — replaces three stat cards and three labelled bars
+ * ------------------------------------------------------------------------- */
+
+/* Flex rather than grid: `auto-fit` tracks left dead cells at the right end
+   whenever the row was wider than six minimums. These always divide the full
+   width between exactly the vitals that exist. */
+.vitals {
   display: flex;
-  justify-content: center;
-  margin-bottom: 20px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top-color: var(--rim);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.vital {
+  flex: 1 1 140px;
+  padding: 12px 15px;
+  border-right: 1px solid var(--line);
+  min-width: 0;
+}
+
+.vital:last-of-type {
+  border-right: none;
+}
+
+.vital label {
+  display: block;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+
+.vital strong {
+  display: block;
+  font-family: var(--display);
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
+}
+
+.vital span {
+  display: block;
+  margin-top: 3px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Full-bleed proportion rule across the foot of the strip. */
+.vital-bar {
+  flex: 1 0 100%;
+  display: grid;
+  height: 3px;
+}
+
+.vital-bar i {
+  display: block;
+}
+
+.vb-live { background: var(--good); }
+.vb-auctioning { background: var(--accent); }
+.vb-other { background: var(--line-strong); }
+
+/* The one thing on the page the eye should land on. */
+.panel.focal {
+  padding: 14px 16px 6px;
+}
+
+/* ---------------------------------------------------------------------------
+ * Info tooltip — the only home for explanatory prose
+ * ------------------------------------------------------------------------- */
+
+.tip {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+  margin-left: 6px;
+  outline: none;
+}
+
+.tip-dot {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid var(--line-strong);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9px;
+  font-style: italic;
+  cursor: help;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.tip:hover .tip-dot,
+.tip:focus .tip-dot {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.tip-body {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 20;
+  width: max-content;
+  max-width: 300px;
+  padding: 10px 12px;
+  background: var(--surface-alt);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+  color: var(--muted);
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.55;
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(-3px);
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s;
+}
+
+.tip-right .tip-body { left: -8px; }
+.tip-left .tip-body { right: -8px; }
+
+/* Plain `:focus`, not `:focus-visible` — this span exists only to be focused
+   for its tooltip, so any focus at all should reveal it. */
+.tip:hover .tip-body,
+.tip:focus .tip-body {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+}
+
+.tip-body code {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+}
+
+.tip-body strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Below this there is no honest room for a 316px rail beside a dense table,
+   so the rail goes and Pulse shows the tape inline instead. Both copies are in
+   the DOM; the hidden one is display:none, which neither paints nor animates. */
+@media (max-width: 1180px) {
+  .rail {
+    display: none;
+  }
+
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (min-width: 1181px) {
+  .tape-inline {
+    display: none;
+  }
+}
+
+@media (max-width: 860px) {
+  .chrome-in {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding: 10px 14px;
+  }
+
+  /* Identity and state on the first line, search on the second, tabs last.
+     `display: contents` dissolves the right-hand cluster so its three children
+     become direct flex items and can be ordered independently — kept as one
+     box they were 420px wide on a 390px screen. */
+  .chrome-right {
+    display: contents;
+  }
+
+  .mark {
+    order: 1;
+    margin-right: auto;
+  }
+
+  .tick,
+  .tick-warn {
+    order: 2;
+  }
+
+  .icon-btn {
+    order: 3;
+  }
+
+  .search-wrap {
+    order: 4;
+    flex-basis: 100%;
+  }
+
+  .tabs {
+    order: 5;
+    flex-basis: 100%;
+    margin: 0 -14px -2px;
+    padding: 0 14px 2px;
+  }
+
+  .search,
+  .search:focus {
+    width: 100%;
+  }
+
+  .shell {
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .main {
+    gap: 12px;
+  }
+
+  .vital {
+    padding: 10px 12px;
+  }
+
+  .vital strong {
+    font-size: 16px;
+  }
+
+  .tip-body {
+    max-width: min(300px, calc(100vw - 40px));
+  }
+
+  /* A tooltip anchored to a heading near the right edge would overflow the
+     viewport, so on small screens they all open from the left. */
+  .tip-right .tip-body {
+    left: auto;
+    right: -8px;
+  }
+}
+
+/* Search lives in the chrome now, sized like an instrument rather than a hero
+   field, and widens on focus so a full 0x address is still readable. */
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
 }
 
 .search {
-  width: min(520px, 100%);
-  height: 42px;
-  border: 1px solid var(--line-strong);
-  border-radius: 999px;
+  width: 210px;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--surface);
-  padding: 0 18px;
+  padding: 0 12px;
   color: var(--ink);
+  font-family: var(--mono);
+  font-size: 11.5px;
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: width 0.18s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
 .search:focus {
-  border-color: var(--ink);
+  width: 300px;
+  border-color: var(--accent-line);
+  background: var(--surface-alt);
 }
 
 .search::placeholder {
   color: var(--faint);
 }
 
-.nav {
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  margin-bottom: 28px;
-  border-bottom: 1px solid var(--line);
+/* Match count rides inside the field — it used to be a centred line of prose
+   ("3 matching rows across tabs") that pushed the whole page down. */
+.search-hits {
+  position: absolute;
+  right: 9px;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 2px 5px;
 }
 
-.nav button {
-  appearance: none;
-  background: none;
-  border: none;
-  padding: 10px 14px;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 14px;
-  font-weight: 500;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  transition: color 0.12s ease;
+.search-hits.none {
+  color: var(--faint);
+  background: var(--track);
 }
 
-.nav button:hover {
-  color: var(--ink);
-}
-
-.nav button.active {
-  color: var(--ink);
-  border-bottom-color: var(--ink);
-}
-
+/* The rim is a 1px lit top edge rather than a drop shadow: on a near-black
+   background a shadow is invisible, but a lit edge still reads as "raised". */
 .panel {
   background: var(--surface);
   border: 1px solid var(--line);
+  border-top-color: var(--rim);
   border-radius: var(--radius);
-  padding: 20px;
+  padding: 18px;
 }
 
 .panel-head {
@@ -159,14 +684,15 @@ a {
 
 .panel-head h2 {
   margin: 0;
-  font-size: 15px;
+  font-family: var(--display);
+  font-size: 13px;
   font-weight: 600;
-  letter-spacing: -0.01em;
+  letter-spacing: -0.03em;
 }
 
 .panel-meta {
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: var(--mono);
 }
 
@@ -184,32 +710,41 @@ a {
 }
 
 .stat {
+  position: relative;
   border: 1px solid var(--line);
+  border-top-color: var(--rim);
   border-radius: 8px;
-  padding: 14px 16px;
+  background: var(--surface-alt);
+  padding: 13px 15px;
   min-height: 84px;
 }
 
+/* Field names are set as instrument labels — small, tracked, uppercase — so
+   they read as the panel's engraving and never compete with the figure. */
 .stat label {
   display: block;
-  color: var(--muted);
-  font-size: 12px;
-  margin-bottom: 10px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  margin-bottom: 9px;
 }
 
 .stat strong {
   display: block;
-  font-family: var(--mono);
+  font-family: var(--display);
   font-size: 26px;
   font-weight: 600;
-  letter-spacing: -0.04em;
-  line-height: 1.1;
+  letter-spacing: -0.055em;
+  line-height: 1.05;
 }
 
 .stat .sub {
   margin-top: 6px;
   color: var(--faint);
-  font-size: 12px;
+  font-size: 11.5px;
   font-family: var(--mono);
 }
 
@@ -239,17 +774,24 @@ a {
 
 .bar-track {
   height: 10px;
-  background: #f0f0ec;
+  background: var(--track);
   border-radius: 999px;
   overflow: hidden;
 }
 
+/* Deliberately grey, not amber. Amber is scarce by design — spend it on the
+   controls the user acts on, not on bars that only restate a number printed
+   two inches to the right. */
 .bar-fill {
   height: 100%;
-  background: var(--ink);
+  background: var(--line-strong);
   border-radius: 999px;
   min-width: 0;
   transition: width 0.35s ease;
+}
+
+.bar-row:hover .bar-fill {
+  background: var(--muted);
 }
 
 .bar-value {
@@ -281,27 +823,41 @@ a {
   background: var(--surface);
   border-radius: 999px;
   padding: 6px 12px;
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 11.5px;
   color: var(--muted);
   cursor: pointer;
+  transition: color 0.12s ease, border-color 0.12s ease;
 }
 
-.chip.active,
 .chip:hover {
   color: var(--ink);
-  border-color: var(--ink);
+  border-color: var(--line-strong);
+}
+
+.chip.active {
+  color: var(--accent);
+  border-color: var(--accent-line);
+  background: var(--accent-soft);
 }
 
 .btn {
   appearance: none;
   border: 1px solid var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--bg);
   border-radius: 8px;
   padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 500;
+  font-family: var(--display);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   cursor: pointer;
+  transition: opacity 0.12s ease;
+}
+
+.btn:hover:not(:disabled) {
+  opacity: 0.88;
 }
 
 .btn:disabled {
@@ -326,18 +882,40 @@ table.data {
 
 table.data th {
   text-align: left;
-  color: var(--muted);
+  color: var(--faint);
+  font-family: var(--mono);
   font-weight: 500;
-  font-size: 12px;
-  padding: 0 10px 10px 0;
-  border-bottom: 1px solid var(--line);
+  font-size: 10px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  padding: 0 10px 9px 0;
+  border-bottom: 1px solid var(--line-strong);
   white-space: nowrap;
 }
 
 table.data td {
-  padding: 12px 10px 12px 0;
+  padding: 9px 10px 9px 0;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
+}
+
+/* Scanning aid, not decoration: the row under the cursor gets an amber rail on
+   the leading edge, which tracks the eye down a column of near-identical
+   hex addresses far better than a background tint does. */
+/* The rail is a background gradient stop rather than a box-shadow or a border,
+   because `border-collapse: collapse` stops both of those from painting on a
+   row in WebKit and Blink. */
+table.data tbody tr {
+  transition: background-color 0.12s ease;
+}
+
+table.data tbody tr:hover {
+  background-color: var(--surface-alt);
+  background-image: linear-gradient(
+    to right,
+    var(--accent) 0 2px,
+    transparent 2px
+  );
 }
 
 table.data tr:last-child td {
@@ -347,7 +925,7 @@ table.data tr:last-child td {
 table.data .num {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.03em;
 }
 
 table.data .right {
@@ -380,33 +958,38 @@ table.data .right {
 .pill {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  height: 21px;
   padding: 0 8px;
   border-radius: 999px;
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 10.5px;
   font-weight: 500;
-  background: #f0f0ec;
+  letter-spacing: 0.02em;
+  background: var(--track);
   color: var(--ink);
   white-space: nowrap;
 }
 
+/* "Live" is the only status that gets a lit dot — the rest are just states,
+   this one is a thing still happening. */
 .pill.live {
-  background: #e8f6ee;
+  background: var(--good-bg);
   color: var(--good);
+  box-shadow: inset 0 0 0 1px var(--good-line);
 }
 
 .pill.auction {
-  background: #fff6e5;
+  background: var(--warn-bg);
   color: var(--warn);
 }
 
 .pill.fail {
-  background: #fdeceb;
+  background: var(--bad-bg);
   color: var(--bad);
 }
 
 .pill.muted {
-  background: #f0f0ec;
+  background: var(--track);
   color: var(--muted);
 }
 
@@ -445,8 +1028,8 @@ table.data .right {
 }
 
 .error {
-  border: 1px solid #f3c6c2;
-  background: #fff7f6;
+  border: 1px solid var(--bad-line);
+  background: var(--bad-bg);
   color: var(--bad);
   border-radius: 8px;
   padding: 12px 14px;
@@ -454,16 +1037,6 @@ table.data .right {
   margin-bottom: 16px;
 }
 
-.banner {
-  border: 1px solid var(--line);
-  background: #fafaf8;
-  border-radius: 8px;
-  padding: 10px 12px;
-  font-size: 12px;
-  color: var(--muted);
-  margin-bottom: 16px;
-  font-family: var(--mono);
-}
 
 .empty {
   color: var(--muted);
@@ -561,19 +1134,26 @@ table.data .right {
 .drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(17, 17, 17, 0.28);
+  background: var(--scrim);
   z-index: 40;
   border: none;
   padding: 0;
   cursor: pointer;
 }
 
+/* Width lives in a custom property so the drag handle can update it at pointer
+   rate without going through React. `min(…, 100vw)` is what keeps a width
+   stored on a big monitor from overflowing a small one — the stored preference
+   is left alone so it comes back when the window does. */
 .drawer {
+  --drawer-w: 460px;
   position: fixed;
   top: 0;
   right: 0;
-  width: min(440px, 100vw);
+  width: min(var(--drawer-w), 100vw);
   height: 100vh;
+  height: 100dvh;
+  max-width: 100vw;
   background: var(--surface);
   border-left: 1px solid var(--line);
   z-index: 50;
@@ -593,6 +1173,58 @@ table.data .right {
   }
 }
 
+/* Straddles the panel edge: half the hit area sits outside so the grab zone is
+   comfortable without eating into the content's padding. */
+.drawer-resize {
+  position: absolute;
+  top: 0;
+  left: -5px;
+  width: 11px;
+  height: 100%;
+  z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  outline: none;
+}
+
+.drawer-resize::before {
+  content: "";
+  width: 3px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--line-strong);
+  opacity: 0.55;
+  transition: opacity 0.15s ease, background-color 0.15s ease;
+}
+
+.drawer-resize:hover::before,
+body.resizing-x .drawer-resize::before,
+body.resizing-y .drawer-resize::before {
+  opacity: 1;
+  background: var(--accent);
+}
+
+.drawer-resize:focus-visible::before {
+  opacity: 1;
+  background: var(--accent);
+}
+
+/* While dragging, the resize cursor has to win everywhere — the pointer will
+   travel across the page — and text must stop selecting under it. */
+body.resizing-x,
+body.resizing-x * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.resizing-y,
+body.resizing-y * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
 .drawer-head {
   display: flex;
   align-items: flex-start;
@@ -600,12 +1232,15 @@ table.data .right {
   gap: 12px;
   padding: 18px 18px 12px;
   border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
 }
 
 .drawer-head h2 {
   margin: 0 0 4px;
-  font-size: 15px;
+  font-family: var(--display);
+  font-size: 13px;
   font-weight: 600;
+  letter-spacing: -0.03em;
 }
 
 .drawer-head .full {
@@ -619,7 +1254,11 @@ table.data .right {
 .drawer-body {
   padding: 16px 18px 32px;
   overflow-y: auto;
+  /* Stops a flick at the end of the drawer's list from scrolling the page
+     behind it — especially wrong once the drawer is a bottom sheet. */
+  overscroll-behavior: contain;
   flex: 1;
+  min-height: 0;
 }
 
 .drawer-actions {
@@ -627,6 +1266,59 @@ table.data .right {
   flex-wrap: wrap;
   gap: 8px;
   margin: 12px 0 16px;
+}
+
+/* Below this width a side panel has nowhere to go: it becomes a bottom sheet,
+   full-bleed, and the same grip now drags its height. The breakpoint is shared
+   with COMPACT_Q in lib/drawerSize.ts, which is what flips the drag axis. */
+@media (max-width: 720px) {
+  .drawer {
+    --drawer-h: 82dvh;
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    height: min(max(var(--drawer-h), 240px), 96dvh);
+    border-left: none;
+    border-top: 1px solid var(--line-strong);
+    border-radius: 16px 16px 0 0;
+    animation: sheetIn 0.2s ease;
+  }
+
+  .drawer-resize {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 20px;
+    cursor: row-resize;
+  }
+
+  .drawer-resize::before {
+    width: 42px;
+    height: 4px;
+    opacity: 0.7;
+  }
+
+  /* Clears the grip pill. */
+  .drawer-head {
+    padding-top: 22px;
+  }
+
+  .drawer-body {
+    padding: 14px 16px calc(28px + env(safe-area-inset-bottom));
+  }
+}
+
+@keyframes sheetIn {
+  from {
+    transform: translateY(16px);
+    opacity: 0.6;
+  }
+  to {
+    transform: translateY(0);
+    opacity: 1;
+  }
 }
 
 .kv {
@@ -709,7 +1401,7 @@ table.data .right {
 .seg {
   display: inline-flex;
   gap: 4px;
-  background: #f0f0ec;
+  background: var(--track);
   border-radius: 8px;
   padding: 3px;
 }
@@ -720,13 +1412,691 @@ table.data .right {
   background: transparent;
   border-radius: 6px;
   padding: 5px 10px;
-  font-size: 12px;
+  font-family: var(--mono);
+  font-size: 11.5px;
   color: var(--muted);
   cursor: pointer;
 }
 
 .seg button.active {
   background: var(--surface);
-  color: var(--ink);
+  color: var(--accent);
+  border: 1px solid var(--accent-line);
+}
+
+/* ---------------------------------------------------------------------------
+ * Theme toggle
+ * ------------------------------------------------------------------------- */
+
+
+.icon-btn {
+  appearance: none;
   border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--muted);
+  border-radius: 999px;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  transition: color 0.12s ease, border-color 0.12s ease;
+}
+
+.icon-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink);
+}
+
+/* ---------------------------------------------------------------------------
+ * Live indicator + phosphor decay
+ *
+ * This is the signature of the theme, and the reason the screen is worth
+ * leaving open. A swap does not "flash" — it *ignites and decays*, the way a
+ * plot did on a phosphor CRT: full brightness on arrival, most of it gone
+ * within a fifth of a second, then a long dim tail that takes a second and a
+ * half to disappear.
+ *
+ * That curve is doing real work. The tail means a row that ticked two seconds
+ * ago is still faintly warmer than one that ticked ten seconds ago, so you can
+ * see *where* activity is clustering without reading a single timestamp. A
+ * linear fade cannot do that; it is either on or off.
+ *
+ * Colour says direction, brightness says recency, and neither ever moves
+ * layout — a table that reflows on every swap is unreadable at this tick rate.
+ * ------------------------------------------------------------------------- */
+
+.live-dot {
+  position: relative;
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--faint);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+
+.live-dot.on {
+  background: var(--good);
+}
+
+/* A radar pip: the dot holds steady and throws a ring that dies out, rather
+   than dimming the dot itself. A blinking "live" light reads as a fault. */
+.live-dot.on::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 1px solid var(--good);
+  animation: ping 2.4s cubic-bezier(0.16, 0.7, 0.3, 1) infinite;
+}
+
+.live-dot.err {
+  background: var(--bad);
+}
+
+@keyframes ping {
+  0%        { transform: scale(1);   opacity: 0.9; }
+  70%, 100% { transform: scale(3.2); opacity: 0; }
+}
+
+/* 18% is the knee of the decay — the bright head is over almost immediately
+   and everything after it is tail. */
+@keyframes phosphor-buy {
+  0%   { background-color: var(--flash-buy); }
+  18%  { background-color: color-mix(in srgb, var(--flash-buy) 42%, transparent); }
+  100% { background-color: transparent; }
+}
+
+@keyframes phosphor-sell {
+  0%   { background-color: var(--flash-sell); }
+  18%  { background-color: color-mix(in srgb, var(--flash-sell) 42%, transparent); }
+  100% { background-color: transparent; }
+}
+
+.flash-buy  { animation: phosphor-buy  var(--decay); }
+.flash-sell { animation: phosphor-sell var(--decay); }
+
+/* The newest row also gets an ignition rail on its leading edge, decaying on
+   the same curve — it marks the top of the tape without adding a colour.
+   `animation` is a single property, so the compound selectors have to restate
+   the whole stack: listing ignite on `.tape-row.fresh` alone would out-rank
+   `.flash-*` and silently drop the phosphor from the one row that most needs
+   it. */
+.tape-row.fresh {
+  --ignite: var(--good);
+}
+
+.tape-row.fresh.flash-buy {
+  animation:
+    slide-in 0.28s ease-out,
+    ignite 1.6s ease-out both,
+    phosphor-buy var(--decay);
+}
+
+.tape-row.fresh.flash-sell {
+  --ignite: var(--bad);
+  animation:
+    slide-in 0.28s ease-out,
+    ignite 1.6s ease-out both,
+    phosphor-sell var(--decay);
+}
+
+@keyframes ignite {
+  0%   { box-shadow: inset 2px 0 0 var(--ignite); }
+  100% { box-shadow: inset 2px 0 0 transparent; }
+}
+
+@keyframes slide-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+
+/* ---------------------------------------------------------------------------
+ * Window selector (5m / 1h / 6h / 24h)
+ * ------------------------------------------------------------------------- */
+
+.window-seg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.window-seg button {
+  appearance: none;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 5px 11px;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.window-seg button:hover { color: var(--ink); }
+
+.window-seg button.active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* ---------------------------------------------------------------------------
+ * Badges
+ * ------------------------------------------------------------------------- */
+
+.badges {
+  display: inline-flex;
+  gap: 4px;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.badge.good  { color: var(--good); background: var(--good-bg); border-color: var(--good-bg); }
+.badge.bad   { color: var(--bad);  background: var(--bad-bg);  border-color: var(--bad-line); }
+.badge.warn  { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-bg); }
+/* `info` badges state a notable fact (serial creator, win rate, new, crowded),
+   not a direction — so they stay neutral. Giving them the chrome amber would
+   put a third colour in a row that already has mint or coral doing the talking,
+   and amber has to stay scarce to keep meaning "you can act on this". */
+.badge.info  { color: var(--ink);   background: var(--track);    border-color: var(--line-strong); }
+.badge.muted { color: var(--faint); background: var(--track); border-color: var(--line); }
+
+/* ---------------------------------------------------------------------------
+ * PnL
+ * ------------------------------------------------------------------------- */
+
+.pnl-pos { color: var(--good); }
+.pnl-neg { color: var(--bad); }
+.pnl-flat { color: var(--faint); }
+
+.delta {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.delta.up { color: var(--good); }
+.delta.down { color: var(--bad); }
+.delta.flat { color: var(--faint); }
+
+.sub-metric {
+  display: block;
+  font-size: 10.5px;
+  color: var(--faint);
+  font-weight: 400;
+  margin-top: 1px;
+}
+
+.note {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--surface-alt);
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--warn);
+  border-radius: 6px;
+  padding: 9px 12px;
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.tape {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.tape-row {
+  display: grid;
+  grid-template-columns: 44px 1fr auto auto 62px;
+  gap: 10px;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 5px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* The five-across tape works at full page width and falls apart under ~420px:
+   addresses wrap to three lines and badges spill past the edge. That happens in
+   two unrelated places — the 316px rail on desktop, and the inline tape on a
+   phone — so the trigger is the *container*, not the viewport. One container
+   query covers both; a media query would have needed two rules that drift.
+
+   Below the threshold each swap folds into two lines: what happened on top,
+   who did it underneath, with the direction flag spanning both. */
+.tape {
+  container-type: inline-size;
+}
+
+@container (max-width: 420px) {
+  .tape-row {
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "side token amount"
+      "side wallet ago";
+    column-gap: 8px;
+    row-gap: 1px;
+    align-items: baseline;
+    padding: 5px 6px;
+  }
+
+  .tape-row > :nth-child(1) { grid-area: side; align-self: center; }
+  .tape-row > :nth-child(2) { grid-area: token; }
+  .tape-row > :nth-child(3) { grid-area: amount; text-align: right; }
+  .tape-row > :nth-child(4) { grid-area: wallet; }
+  .tape-row > :nth-child(5) { grid-area: ago; }
+
+  /* Both text cells must be allowed to truncate, or the grid refuses to go
+     below its content width and the row overflows again. */
+  .tape-row > :nth-child(2),
+  .tape-row > :nth-child(4) {
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+
+  .tape-row > :nth-child(4) {
+    font-size: 11px;
+    color: var(--faint);
+  }
+
+  /* The per-row copy and explorer icons cost ~40px a cell, which was enough to
+     truncate the token away entirely and leave a bare "…". In a feed that
+     scrolls past you they were never the action anyway — the row itself opens
+     the address. */
+  .tape-row .addr-icon {
+    display: none;
+  }
+}
+
+.tape-row .side {
+  font-weight: 600;
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+}
+.tape-row .side.buy { color: var(--good); }
+.tape-row .side.sell { color: var(--bad); }
+.tape-row .ago { color: var(--faint); text-align: right; font-size: 11px; }
+
+/* The drawer is far narrower than the page, and CSS media queries measure the
+   viewport, not the container — so the three-up stat grid has to be told to
+   wrap on its own rather than inheriting the page breakpoint. */
+.drawer-stats {
+  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+}
+
+.drawer-stats .stat {
+  min-height: 0;
+  padding: 10px 12px;
+}
+
+.drawer-stats .stat strong {
+  font-size: 19px;
+  letter-spacing: -0.03em;
+}
+
+/* ---------------------------------------------------------------------------
+ * Landing page
+ *
+ * Shipped only when VITE_LANDING_ONLY=true (production). Deliberately shares
+ * the dashboard's palette variables rather than inventing a second one, so the
+ * waitlist page and the product it is advertising look like the same thing.
+ * ------------------------------------------------------------------------- */
+
+.landing {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 32px 24px;
+}
+
+.landing-inner {
+  width: 100%;
+  max-width: 420px;
+  text-align: center;
+}
+
+.landing-logo {
+  color: var(--ink);
+  margin-bottom: 22px;
+}
+
+.landing h1 {
+  margin: 0 0 10px;
+  font-size: 30px;
+  font-weight: 600;
+  letter-spacing: -0.045em;
+}
+
+.landing .tagline {
+  margin: 0 0 18px;
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.5;
+}
+
+.landing .blurb {
+  margin: 0 auto 30px;
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+.landing-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.landing-input {
+  height: 46px;
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 0 15px;
+  color: var(--ink);
+  outline: none;
+  text-align: center;
+  transition: border-color 0.15s ease;
+}
+
+.landing-input::placeholder {
+  color: var(--faint);
+}
+
+.landing-input:focus {
+  border-color: var(--accent);
+}
+
+.landing-input:disabled {
+  opacity: 0.55;
+}
+
+.landing-btn {
+  height: 46px;
+  border: none;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--bg);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s ease, transform 0.08s ease;
+}
+
+.landing-btn:hover:not(:disabled) {
+  opacity: 0.87;
+}
+
+.landing-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.landing-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.landing-done {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  padding: 22px 18px;
+}
+
+.landing-done .tick {
+  width: 30px;
+  height: 30px;
+  margin: 0 auto 11px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--good-bg);
+  color: var(--good);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.landing-done p {
+  margin: 0 0 5px;
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.landing-done .dim {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.landing-error {
+  margin: 12px 0 0;
+  color: var(--bad);
+  font-size: 12.5px;
+}
+
+.landing-foot {
+  margin-top: 34px;
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+
+/* Honeypot: removed from view and from the accessibility tree, but still a
+   real focusable-by-bots input in the DOM. `display:none` is skipped by some
+   naive bots, so this is positioned off-canvas instead. */
+.hp {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* ---------------------------------------------------------------------------
+ * Live flow — the tape rolled up per token
+ * ------------------------------------------------------------------------- */
+
+.rail-seg {
+  display: inline-flex;
+  gap: 1px;
+  background: var(--track);
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.rail-seg button {
+  appearance: none;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  padding: 3px 8px;
+  color: var(--faint);
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 10px;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.rail-seg button:hover { color: var(--ink); }
+
+.rail-seg button.active {
+  background: var(--surface);
+  color: var(--accent);
+}
+
+.rail .flow {
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  flex: 1;
+}
+
+.flow-row {
+  padding: 7px 8px;
+  border-radius: 6px;
+}
+
+.flow-row:hover { background: var(--surface-alt); }
+
+.flow-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.flow-sym {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.flow-net { flex: none; font-size: 11.5px; }
+
+/* Width encodes share of the window's money; the split encodes direction.
+   Two facts, one 4px object — the rail has no room for a second chart. */
+.flow-bar {
+  display: flex;
+  height: 4px;
+  margin: 5px 0 4px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--track);
+  transition: width 0.4s ease;
+}
+
+.fb-buy { background: var(--good); }
+.fb-sell { background: var(--bad); }
+
+.flow-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--faint);
+}
+
+/* ---------------------------------------------------------------------------
+ * Related wallets
+ * ------------------------------------------------------------------------- */
+
+.rel {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rel-row {
+  padding: 8px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+}
+
+.rel-row:hover {
+  background: var(--surface-alt);
+  border-color: var(--line);
+}
+
+.rel-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Amber, not mint: co-entry is a thing to look at, not a profit. */
+.rel-tag {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  border-radius: 4px;
+  padding: 2px 5px;
+  cursor: help;
+  white-space: nowrap;
+}
+
+.rel-bar {
+  height: 3px;
+  margin: 6px 0 5px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+
+.rel-bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.4s ease;
+}
+
+.rel-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--faint);
+}
+
+.rel-meta span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }

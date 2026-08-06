@@ -221,6 +221,14 @@ api/                       Vercel serverless functions (token-holding proxy)
 queries/                   example + alpha GraphQL queries
 docs/FINDINGS.md           every on-chain fact, with how it was checked
 tools/verify.mjs           whole-repo verifier — structure, secrets, parity
+tools/sql/analytics.sql    derived views: rolling windows + per-wallet PnL
+tools/analytics.mjs        applies/refreshes those views, tracks them in Hasura
+deploy/                    self-hosting the indexer — see deploy/README.md
+  docker-compose.yml         postgres + hasura + indexer + analytics + caddy
+  Dockerfile                 the envio indexer image
+  Caddyfile                  TLS, and an allowlist of exactly one path
+  harden-hasura.mjs          row limits on the anonymous role (required)
+  bootstrap.sh               provisions a fresh Debian/Ubuntu box
 ```
 
 `api/` sits at the repo root because that is where Vercel looks for functions.
@@ -463,6 +471,123 @@ entities carry no dependency on swap data.
 
 ---
 
+## Derived analytics (rolling windows + wallet PnL)
+
+Two questions the indexer entities cannot answer on their own, answered by
+Postgres materialized views over the rows the indexer already writes. Envio
+only — a subgraph cannot express a cross-wallet cost-basis join.
+
+```bash
+npm run analytics:apply     # create the views, track them in Hasura, refresh
+npm run analytics:watch     # keep them fresh (default every 30s)
+```
+
+`apply` is idempotent and **must be re-run after `envio dev -r`**, because a
+reset drops the public schema and takes the views with it.
+
+### Why windows exist
+
+`Token.volumeUSD` is all-time cumulative. Read next to DexScreener's 6H panel
+it looks catastrophically wrong — TRASH showed $12.19M against their $36K — and
+it is not: they are different questions and the column was unlabelled. Matched
+window against matched window, on the same pool, at the same moment:
+
+| | ours (6h) | DexScreener (6H) |
+|---|---|---|
+| volume | $34,066 | $36K |
+| txns | 260 | 281 |
+| traders | 134 | 135 |
+| price | $0.0000676949 | $0.0₄6790 |
+
+`token_window_stats` carries 5m/1h/6h/24h volume, txns, buy/sell split, unique
+traders, and the window's open price; the dashboard's window selector reads it.
+
+### Why PnL is shaped the way it is
+
+`wallet_token_pnl` uses weighted-average cost basis per (wallet, token), and
+`wallet_pnl` rolls it up. Three constraints, each of which produced garbage
+when it was missing:
+
+1. **Canonical pools only.** Mirrors the indexer's `isCanonicalPool` rule. An
+   impersonator token launched as "Ethereum"/ETH carries roughly the real ETH
+   price but has three trades, all in an unblessed pool. Valuing a bag of it at
+   that price invented **$4.2 billion** of profit for one wallet.
+2. **Unrealized is capped by liquidity.** A bag larger than the token's whole
+   24h volume cannot be sold at screen price. `totalPnlUSD` is built from the
+   capped figure; the uncapped mark stays visible as `markUnrealizedPnlUSD`.
+3. **Realized is the honest number** — proceeds minus observed basis. Rank
+   wallets by it; treat unrealized as a claim.
+
+Two flags travel with every row and are surfaced as badges in the UI:
+
+- `basisComplete: false` — the wallet sold more than it bought in indexed
+  pools, so it received tokens by airdrop, auction settlement, or transfer.
+  Those units have no basis and its profit is overstated. **The current top
+  three wallets by realized PnL are all in this state** (they share a `0x4337`
+  vanity prefix — one bot fleet).
+- `liquidityCapped: true` — constraint 2 bit on this row.
+
+Cost basis covers swaps only; ERC-20 `Transfer` is not indexed.
+
+---
+
+## Landing page and waitlist
+
+While the indexer runs on a laptop there is nothing public for a dashboard to
+talk to, so **poolstrade.dev serves a waitlist page instead**. Local development
+is unaffected: `npm run dashboard` is still the dashboard.
+
+```bash
+npm run dashboard      # the dashboard, as always
+npm run landing        # the landing page
+```
+
+### The dashboard is removed from the production bundle, not hidden
+
+`VITE_LANDING_ONLY=true` switches `main.tsx` between two dynamic imports. Vite
+replaces the flag with a string literal at build time, so Rollup proves one
+branch dead and drops it. That is a real exclusion, and it is checked rather
+than assumed — grep the built assets:
+
+| build | `App` chunk | "Smart money" | "Join waitlist" |
+|---|---|---|---|
+| `npm run dashboard:build` | 46 kB | present | absent |
+| `VITE_LANDING_ONLY=true …` | not emitted | absent | present |
+
+Nobody can read the dashboard's queries, entity names, or the indexer endpoint
+out of a bundle that does not contain them.
+
+### Waitlist
+
+Signups go to Supabase through `api/waitlist.ts`, **server-side**. The browser
+posts same-origin to `/api/waitlist`, so `connect-src 'self'` in `vercel.json`
+keeps working untouched and the Supabase key never ships to a visitor.
+
+Setup, once:
+
+1. Create a Supabase project.
+2. SQL Editor → paste `supabase/waitlist.sql` → Run.
+3. Vercel → Settings → Environment Variables:
+
+| variable | value |
+|---|---|
+| `VITE_LANDING_ONLY` | `true` |
+| `SUPABASE_URL` | `https://<project-ref>.supabase.co` |
+| `SUPABASE_ANON_KEY` | the anon/publishable key |
+
+Read signups in the Supabase table editor, or `select * from waitlist_daily;`.
+
+The RLS policy grants **insert and nothing else** — no select, no update, no
+delete. Someone who extracts the key can add strangers to a waitlist; they
+cannot enumerate who is on it.
+
+Duplicate signups return "You're already on the list" rather than an error: the
+unique index is on `lower(email)`, and the endpoint turns the resulting `23505`
+into a success. A hidden honeypot field drops bots before any Supabase call —
+it answers `200`, because a bot told it failed just retries without the field.
+
+---
+
 ## Known gaps
 
 - **Bid amounts assume a native-ETH-denominated auction** (18 decimals). Every
@@ -478,3 +603,15 @@ entities carry no dependency on swap data.
   in LP positions — treat it as FDV.
 - `configData` on `AuctionCreated` is stored raw rather than decoded; its layout
   is not recoverable from the unverified auction contract with confidence.
+- **Wallet PnL has no off-swap cost basis.** ERC-20 `Transfer` is not indexed,
+  so airdropped, auction-settled, and transferred-in tokens look free. Rows
+  where this bites are flagged `basisComplete: false` rather than hidden.
+- **Live subscriptions are opt-in and unauthenticated.** `LIVE_WS_ENDPOINT`
+  opens a direct browser→Hasura WebSocket that bypasses the operation
+  allowlist the HTTP proxy enforces, so the browser can run anything the
+  `public` role permits. Left empty by default; the dashboard falls back to a
+  15s poll. Put a restricted read-only role in front of it before exposing it
+  publicly.
+- **Window views are only as fresh as the last refresh.** Without
+  `npm run analytics:watch` running, the 5m/1h/6h/24h columns freeze at
+  whenever `apply` last ran.

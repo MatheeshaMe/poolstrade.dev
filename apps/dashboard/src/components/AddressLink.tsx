@@ -1,6 +1,7 @@
 import { useState, type MouseEvent } from "react";
 import { shortAddr } from "../lib/format";
 import { explorerAddress, explorerToken } from "../lib/explorer";
+import { Badges, type BadgeSpec } from "./Badge";
 
 export type AddressKind = "creator" | "token" | "trader" | "pool" | "auction" | "tx";
 
@@ -9,6 +10,8 @@ type Props = {
   kind?: AddressKind;
   label?: string;
   onInspect?: (address: string, kind: AddressKind) => void;
+  /** Derived from data already on the row — see components/Badge.tsx. */
+  badges?: BadgeSpec[];
 };
 
 export function AddressLink({
@@ -16,6 +19,7 @@ export function AddressLink({
   kind = "token",
   label,
   onInspect,
+  badges,
 }: Props) {
   const [copied, setCopied] = useState(false);
   if (!address) return <span className="addr">—</span>;
@@ -63,6 +67,7 @@ export function AddressLink({
       >
         ↗
       </a>
+      {badges && badges.length > 0 && <Badges specs={badges} />}
     </span>
   );
 }

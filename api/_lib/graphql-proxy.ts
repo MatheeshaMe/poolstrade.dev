@@ -25,6 +25,8 @@ export type ProxyEnv = {
   endpoint: string;
   token: string;
   allowedOrigins: string[];
+  /** ws:// or wss:// GraphQL endpoint for live subscriptions; "" disables. */
+  liveEndpoint: string;
 };
 
 export function readProxyEnv(
@@ -56,7 +58,18 @@ export function readProxyEnv(
     .map((s) => s.trim())
     .filter(Boolean);
 
-  return { provider, endpoint, token, allowedOrigins };
+  // Live subscriptions are OPT-IN, and default off for a security reason worth
+  // stating plainly: everything else the browser sends goes through this proxy,
+  // which only runs names from the operation allowlist. A WebSocket to Hasura
+  // does not — the browser holds a direct connection and can issue any query
+  // the `public` role is permitted, which on the Envio container is every
+  // tracked table. That is fine for a local or trusted-network deployment and
+  // is NOT fine pointed at the open internet without a read-only role in front.
+  // So it only turns on when someone sets the variable deliberately.
+  const rawLive = (env.LIVE_WS_ENDPOINT || "").trim();
+  const liveEndpoint = /^wss?:\/\//i.test(rawLive) ? rawLive : "";
+
+  return { provider, endpoint, token, allowedOrigins, liveEndpoint };
 }
 
 /**
@@ -359,5 +372,8 @@ export function healthPayload(env: ProxyEnv = readProxyEnv()) {
     error: cfg.error,
     operations: OPERATION_NAMES.length,
     service: "launchpad-dashboard",
+    // Advertised to the browser so it can open a subscription. Empty unless
+    // LIVE_WS_ENDPOINT is set — see readProxyEnv for why this is opt-in.
+    liveEndpoint: env.liveEndpoint,
   };
 }

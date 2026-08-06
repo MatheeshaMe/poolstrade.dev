@@ -23,3 +23,12 @@ export const EARLIEST_LAUNCHES = "EarliestLaunches";
 export const CREATOR_DETAIL = "CreatorDetail";
 export const LAUNCH_DETAIL = "LaunchDetail";
 export const ALPHA_BUNDLE = "AlphaBundle";
+
+// Backed by the materialized views in tools/sql/analytics.sql. Envio-only —
+// the proxy returns `{ unavailable: true }` for these when the provider is
+// Goldsky, which the UI renders as a notice instead of an error.
+export const TOKEN_WINDOWS = "TokenWindows";
+export const WALLET_LEADERBOARD = "WalletLeaderboard";
+export const WALLET_DETAIL = "WalletDetail";
+export const TOKEN_HOLDERS = "TokenHolders";
+export const WALLET_PEERS = "WalletPeers";

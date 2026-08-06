@@ -23,6 +23,12 @@ type Op = {
   envio: string;
   /** Envio -> the Goldsky-shaped response the UI consumes. */
   normalizeEnvio?: (d: any) => any;
+  /**
+   * Only set on operations that have no Goldsky equivalent, to return an empty
+   * result flagged `unavailable` instead of leaking the placeholder query's
+   * shape to the UI.
+   */
+  normalizeGoldsky?: (d: any) => any;
 };
 
 // Envio returns entity collections; Goldsky returns lowercase plurals.
@@ -274,6 +280,119 @@ export const OPERATIONS: Record<string, Op> = {
       sniperFlow: (d.sniperFlow ?? []).map((s: any) => ({ ...s, launch: one(s.launch) })),
     }),
   },
+
+  // --------------------------------------------------------------------------
+  // Derived-analytics operations.
+  //
+  // These read the materialized views in tools/sql/analytics.sql, which exist
+  // only in the Envio Postgres. There is no Goldsky equivalent — a subgraph
+  // cannot express a cross-wallet cost-basis join — so the `goldsky` text is a
+  // valid query that returns an empty collection rather than a hard failure.
+  // The dashboard degrades to "unavailable on this provider" instead of
+  // erroring the whole page.
+  // --------------------------------------------------------------------------
+
+  TokenWindows: {
+    goldsky: `query TokenWindows { tokens(first:0){ id } }`,
+    envio: `query TokenWindows($limit:Int!, $orderBy:token_window_stats_order_by!) {
+      token_window_stats(limit:$limit, order_by:[$orderBy]){
+        id
+        volume5m txns5m
+        volume1h txns1h buys1h sells1h traders1h
+        volume6h buyVolume6h sellVolume6h txns6h buys6h sells6h traders6h
+        volume24h buyVolume24h sellVolume24h txns24h buys24h sells24h traders24h
+        priceLast priceOpen5m priceOpen1h priceOpen6h priceOpen24h
+        lastTradeAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({ windows: d.token_window_stats ?? [] }),
+    normalizeGoldsky: () => ({ windows: [], unavailable: true }),
+  },
+
+  WalletLeaderboard: {
+    goldsky: `query WalletLeaderboard { global(id:"1"){ id } }`,
+    envio: `query WalletLeaderboard($limit:Int!, $minSpent:numeric!, $orderBy:wallet_pnl_order_by!) {
+      wallet_pnl(limit:$limit, where:{usdSpent:{_gte:$minSpent}}, order_by:[$orderBy]){
+        id wallet tokensTraded swapCount usdSpent usdReceived
+        realizedPnlUSD unrealizedPnlUSD markUnrealizedPnlUSD totalPnlUSD openValueUSD
+        roi winners losers winRate bestTradePnlUSD worstTradePnlUSD
+        basisComplete liquidityCapped firstTradeAt lastTradeAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({ wallets: d.wallet_pnl ?? [] }),
+    normalizeGoldsky: () => ({ wallets: [], unavailable: true }),
+  },
+
+  WalletDetail: {
+    goldsky: `query WalletDetail { global(id:"1"){ id } }`,
+    envio: `query WalletDetail($wallet:String!) {
+      wallet_pnl(where:{wallet:{_eq:$wallet}}, limit:1){
+        id wallet tokensTraded swapCount usdSpent usdReceived
+        realizedPnlUSD unrealizedPnlUSD markUnrealizedPnlUSD totalPnlUSD openValueUSD
+        roi winners losers winRate bestTradePnlUSD worstTradePnlUSD
+        basisComplete liquidityCapped firstTradeAt lastTradeAt
+      }
+      wallet_token_pnl(where:{wallet:{_eq:$wallet}}, order_by:[{totalPnlUSD:desc}], limit:100){
+        id token_id symbol name swapCount buyCount sellCount
+        tokensBought tokensSold usdSpent usdReceived avgCostUSD currentPriceUSD
+        holdings markValueUSD holdingsValueUSD
+        realizedPnlUSD unrealizedPnlUSD markUnrealizedPnlUSD totalPnlUSD roi
+        basisComplete liquidityCapped firstTradeAt lastTradeAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({
+      wallet: first<any>(d.wallet_pnl),
+      positions: d.wallet_token_pnl ?? [],
+    }),
+    normalizeGoldsky: () => ({ wallet: null, positions: [], unavailable: true }),
+  },
+
+  /**
+   * Wallets that traded the same tokens as a given wallet.
+   *
+   * This indexer records swaps, not transfers, so a literal funding edge
+   * ("A sent ETH to B") cannot be built from it — that would need the native
+   * transfer stream indexed as its own entity. What it can answer is who was
+   * standing in the same small pools at the same time, which for launch
+   * sniping is the more useful question anyway: coordinated wallets give
+   * themselves away by entering the same illiquid token within the same few
+   * minutes, over and over.
+   *
+   * The caller passes the token ids it already holds from WalletDetail, so
+   * this is one extra round trip rather than a fan-out per token. The limit is
+   * deliberately generous and the ranking happens client-side, because "shares
+   * 4 obscure tokens" and "shares 4 of the top 10 tokens on the chain" have to
+   * be told apart by how rare each token's holder set is.
+   */
+  WalletPeers: {
+    goldsky: `query WalletPeers { global(id:"1"){ id } }`,
+    envio: `query WalletPeers($tokens:[String!]!, $wallet:String!, $limit:Int!) {
+      wallet_token_pnl(
+        where:{ token_id:{_in:$tokens}, wallet:{_neq:$wallet} },
+        order_by:[{usdSpent:desc}],
+        limit:$limit
+      ){
+        wallet token_id symbol usdSpent usdReceived totalPnlUSD roi
+        swapCount buyCount sellCount firstTradeAt lastTradeAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({ peers: d.wallet_token_pnl ?? [] }),
+    normalizeGoldsky: () => ({ peers: [], unavailable: true }),
+  },
+
+  TokenHolders: {
+    goldsky: `query TokenHolders { global(id:"1"){ id } }`,
+    envio: `query TokenHolders($token:String!, $limit:Int!) {
+      wallet_token_pnl(where:{token_id:{_eq:$token}}, order_by:[{totalPnlUSD:desc}], limit:$limit){
+        id wallet symbol swapCount buyCount sellCount
+        usdSpent usdReceived avgCostUSD holdings holdingsValueUSD
+        realizedPnlUSD unrealizedPnlUSD totalPnlUSD roi basisComplete liquidityCapped
+        firstTradeAt lastTradeAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({ holders: d.wallet_token_pnl ?? [] }),
+    normalizeGoldsky: () => ({ holders: [], unavailable: true }),
+  },
 };
 
 export function resolveOperation(
@@ -282,9 +401,13 @@ export function resolveOperation(
 ): { query: string; normalize: (d: any) => any } | null {
   const op = OPERATIONS[name];
   if (!op) return null;
+  const normalize =
+    provider === "envio"
+      ? (op.normalizeEnvio ?? ((d: any) => d))
+      : (op.normalizeGoldsky ?? ((d: any) => d));
   return {
     query: provider === "envio" ? op.envio : op.goldsky,
-    normalize: provider === "envio" && op.normalizeEnvio ? op.normalizeEnvio : (d) => d,
+    normalize,
   };
 }
 

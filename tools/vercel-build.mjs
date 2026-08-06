@@ -16,7 +16,7 @@
  * Raw npm reports (1) and says nothing about (2), so this checks first.
  */
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 const need = ["api", "apps/dashboard/package.json", "vercel.json"];
@@ -42,6 +42,58 @@ if (missing.length) {
 ──────────────────────────────────────────────────────────────────────
 `);
   process.exit(1);
+}
+
+/**
+ * The live feed opens a WebSocket straight from the browser to Hasura, which
+ * means the Content-Security-Policy has to name that origin. Vercel reads the
+ * CSP out of vercel.json BEFORE this script runs, so it cannot be injected
+ * here from an env var — it has to be committed, and it has to be right.
+ *
+ * Getting it wrong fails in the worst possible way: the deploy is green, the
+ * dashboard loads, and the feed just sits on "reconnecting…" while the only
+ * evidence is a CSP violation in a console nobody has open. So the mismatch is
+ * turned into a failed build instead.
+ */
+if (process.env.LIVE_WS_ENDPOINT) {
+  let wsOrigin;
+  try {
+    wsOrigin = new URL(process.env.LIVE_WS_ENDPOINT).origin; // ws://host:port
+  } catch {
+    console.error(
+      `\n LIVE_WS_ENDPOINT is not a valid URL: ${process.env.LIVE_WS_ENDPOINT}\n`,
+    );
+    process.exit(1);
+  }
+
+  const host = new URL(process.env.LIVE_WS_ENDPOINT).host;
+  const csp = JSON.parse(readFileSync("vercel.json", "utf8"))
+    .headers?.flatMap((h) => h.headers)
+    .find((h) => h.key === "Content-Security-Policy")?.value;
+
+  if (!csp || !csp.includes(host)) {
+    console.error(`
+──────────────────────────────────────────────────────────────────────
+ LIVE_WS_ENDPOINT is set, but vercel.json's CSP does not allow it.
+
+ endpoint: ${process.env.LIVE_WS_ENDPOINT}
+ host:     ${host}
+
+ The browser opens this WebSocket directly, so connect-src must name it.
+ Without it the deploy succeeds and the live feed silently never connects.
+
+ Edit vercel.json -> Content-Security-Policy -> connect-src, replacing the
+ indexer.example.com placeholders:
+
+     connect-src 'self' https://${host} wss://${host};
+
+ Then commit and redeploy. Leave LIVE_WS_ENDPOINT unset to ship without
+ the live feed — the dashboard falls back to a 15s poll.
+──────────────────────────────────────────────────────────────────────
+`);
+    process.exit(1);
+  }
+  console.log(`✓ CSP allows the live WebSocket origin (${host})`);
 }
 
 // --prefix rather than -w: it does not require npm to have resolved the
