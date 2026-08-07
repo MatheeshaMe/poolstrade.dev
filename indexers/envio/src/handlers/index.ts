@@ -36,6 +36,11 @@ import {
   toDecimal,
 } from "../pricing.js";
 import { sanitize } from "../effects.js";
+// Side-effect import: registers the ERC-20 Transfer handler. `handlers` in
+// config.yaml points at this module, so anything not reachable from here is
+// never registered — and envio fails silently rather than loudly when that
+// happens.
+import "./transfers.js";
 
 /**
  * Scheduled auction end block, decoded from AuctionCreated.configData word[8].

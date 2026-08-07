@@ -12,9 +12,13 @@ import { Info } from "./components/Info";
 import {
   buildRelations,
   buildFlow,
+  buildFunders,
   type PeerRow,
   type Relation,
   type FlowRow,
+  type Funder,
+  type TokenEdge,
+  type NativeEdge,
 } from "./lib/relations";
 import { useTheme } from "./lib/theme";
 import { useDrawerSize } from "./lib/drawerSize";
@@ -53,6 +57,7 @@ import {
   TOP_MOVERS,
   WALLET_DETAIL,
   WALLET_PEERS,
+  WALLET_FUNDING,
   WALLET_LEADERBOARD,
 } from "./lib/queries";
 
@@ -483,6 +488,8 @@ export default function App() {
   } | null>(null);
   /** null = still loading or not applicable; [] = looked, found nobody. */
   const [walletRelations, setWalletRelations] = useState<Relation[] | null>(null);
+  /** Funding receipts — a stronger claim than co-entry, kept separate. */
+  const [walletFunders, setWalletFunders] = useState<Funder[] | null>(null);
   /** Rail lens: the raw stream, or the same window rolled up per token. */
   const [railView, setRailView] = useState<"feed" | "flow">("feed");
 
@@ -725,9 +732,11 @@ export default function App() {
     if (!inspector || inspector.kind !== "trader") {
       setWalletDetail(null);
       setWalletRelations(null);
+      setWalletFunders(null);
       return;
     }
     setWalletRelations(null);
+    setWalletFunders(null);
     let cancelled = false;
     void (async () => {
       try {
@@ -748,6 +757,26 @@ export default function App() {
           setWalletRelations([]);
           return;
         }
+        // Funding is independent of the peer search and far cheaper, so it is
+        // fired alongside rather than after it.
+        void (async () => {
+          try {
+            const f = await gql<{
+              tokenEdges: TokenEdge[];
+              nativeEdges: NativeEdge[];
+              unavailable?: boolean;
+            }>(WALLET_FUNDING, { wallet: inspector.id, limit: 100 });
+            if (cancelled) return;
+            setWalletFunders(
+              f.unavailable
+                ? []
+                : buildFunders(f.tokenEdges ?? [], f.nativeEdges ?? []),
+            );
+          } catch {
+            if (!cancelled) setWalletFunders([]);
+          }
+        })();
+
         const seed = positions.slice(0, PEER_SEED_TOKENS);
         try {
           const p = await gql<{ peers: PeerRow[]; unavailable?: boolean }>(
@@ -1431,6 +1460,7 @@ export default function App() {
           launch={launchDetail}
           pnl={walletDetail}
           relations={walletRelations}
+          funders={walletFunders}
           badgesForTrader={badgesForTrader}
           onClose={closeInspector}
           onInspect={inspect}
@@ -1914,6 +1944,84 @@ function FlowList({
 }
 
 /**
+ * Who put the bag there.
+ *
+ * This panel makes a categorically stronger claim than "Related wallets" below
+ * it, and is styled to look different for that reason: every row here is a
+ * receipt for a transfer that actually happened on chain, not a correlation.
+ *
+ * The badges are ordered by how much they should change your mind:
+ *   SEEDED      - sent ETH before this wallet had ever sent a transaction.
+ *                 A wallet funded from empty and then trading launches is an
+ *                 operated wallet, not a person who found the site.
+ *   PRE-LAUNCH  - moved tokens before that token had ever traded. There is no
+ *                 innocent reading of receiving supply before a market exists.
+ *   CREATOR     - the sender launched the token they sent.
+ */
+function FundingPanel({
+  funders,
+  onInspect,
+  badgesForTrader,
+}: {
+  funders: Funder[] | null;
+  onInspect: (a: string, k: AddressKind) => void;
+  badgesForTrader: (a: string) => BadgeSpec[];
+}) {
+  if (funders === null || funders.length === 0) return null;
+
+  return (
+    <>
+      <div className="panel-head" style={{ marginTop: 18 }}>
+        <h2>
+          Funded by
+          <Info side="left">
+            On-chain receipts, not correlation. <strong>Seeded</strong> means
+            this address sent ETH before the wallet had ever sent a transaction
+            of its own. <strong>Pre-launch</strong> means it moved tokens before
+            that token had ever traded — supply handed out before a market
+            existed. Pool-routed transfers are excluded, so ordinary trading
+            never shows up here.
+          </Info>
+        </h2>
+        <span className="panel-meta">{funders.length}</span>
+      </div>
+      <div className="rel fund">
+        {funders.map((f) => (
+          <div className="rel-row" key={f.address}>
+            <div className="rel-top">
+              <AddressLink
+                address={f.address}
+                kind="trader"
+                onInspect={onInspect}
+                badges={badgesForTrader(f.address)}
+              />
+              {f.seededFresh && <span className="fund-tag hot">seeded</span>}
+              {f.preTradeTokens > 0 && (
+                <span className="fund-tag hot">
+                  pre-launch ×{f.preTradeTokens}
+                </span>
+              )}
+              {f.isCreator && <span className="fund-tag">creator</span>}
+            </div>
+            <div className="rel-meta">
+              <span>
+                {f.ethIn > 0 ? `${f.ethIn.toFixed(4)} ETH in` : "no ETH"}
+                {f.tokens > 0 ? ` · ${f.tokens} token${f.tokens === 1 ? "" : "s"}` : ""}
+              </span>
+              <span>
+                {f.maxSupplyShare > 0
+                  ? `${(f.maxSupplyShare * 100).toFixed(2)}% supply`
+                  : ""}
+              </span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/**
  * Who else is standing in these pools.
  *
  * This is explicitly NOT a funding graph — see lib/relations.ts. It ranks other
@@ -2150,12 +2258,14 @@ function WalletPnlPanel({
   nowSec,
   onInspect,
   relations,
+  funders,
   badgesForTrader,
 }: {
   pnl: { wallet: WalletPnl | null; positions: WalletPosition[] };
   nowSec: number;
   onInspect: (a: string, k: AddressKind) => void;
   relations: Relation[] | null;
+  funders: Funder[] | null;
   badgesForTrader: (a: string) => BadgeSpec[];
 }) {
   const w = pnl.wallet;
@@ -2226,6 +2336,8 @@ function WalletPnlPanel({
         </div>
       )}
 
+      <FundingPanel funders={funders} onInspect={onInspect} badgesForTrader={badgesForTrader} />
+
       <RelationPanel
         relations={relations}
         onInspect={onInspect}
@@ -2295,6 +2407,7 @@ function DetailDrawer({
   launch,
   pnl,
   relations,
+  funders,
   badgesForTrader,
   onClose,
   onInspect,
@@ -2307,6 +2420,7 @@ function DetailDrawer({
   launch: LaunchDetail | null;
   pnl: { wallet: WalletPnl | null; positions: WalletPosition[] } | null;
   relations: Relation[] | null;
+  funders: Funder[] | null;
   badgesForTrader: (a: string) => BadgeSpec[];
   onClose: () => void;
   onInspect: (a: string, k: AddressKind) => void;
@@ -2375,6 +2489,7 @@ function DetailDrawer({
               nowSec={nowSec}
               onInspect={onInspect}
               relations={relations}
+              funders={funders}
               badgesForTrader={badgesForTrader}
             />
           )}

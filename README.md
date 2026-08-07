@@ -30,11 +30,17 @@ npm run setup
 | `npm run envio:reset` | re-sync Envio from the start block |
 | `npm run envio:clean` | tear down Envio's database and Docker stack |
 | `npm run crosscheck` | diff Envio against the deployed subgraph |
+| `npm run snapshot` | pg_dump the indexed database to `snapshots/` |
+| `npm run snapshot:list` | list snapshots and how far synced each one was |
 | `npm run dashboard` | dashboard on http://127.0.0.1:5173 |
 | `npm run typecheck` | dashboard + envio |
 
 `envio:stop` and `envio:clean` are separate on purpose — envio's own `envio stop`
 deletes the database despite its name, so it is only reachable as `clean`.
+
+Editing `schema.graphql` or `config.yaml` forces a full re-index on the next
+`envio:dev`, so take a snapshot before you do — see
+[indexers/envio/README.md](indexers/envio/README.md).
 
 `npm run verify` is the one to run first on a fresh clone — it fails loudly if
 the two indexers have drifted apart or a credential has been committed.

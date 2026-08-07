@@ -12,6 +12,8 @@ import type {
   Token,
   TokenHourData,
   TokenTrader,
+  TokenTransfer,
+  NativeTransfer,
 } from "envio";
 
 /**
@@ -42,6 +44,8 @@ export type Ctx = {
   AuctionBidder: Store<AuctionBidder>;
   Swap: Store<Swap>;
   TokenTrader: Store<TokenTrader>;
+  TokenTransfer: Store<TokenTransfer>;
+  NativeTransfer: Store<NativeTransfer>;
   LaunchEvent: Store<LaunchEvent>;
   LaunchpadDayData: Store<LaunchpadDayData>;
   TokenHourData: Store<TokenHourData>;
