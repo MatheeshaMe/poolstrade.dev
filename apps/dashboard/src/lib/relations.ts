@@ -238,3 +238,115 @@ export function buildFlow(
   rows.sort((a, b) => b.buyUSD + b.sellUSD - (a.buyUSD + a.sellUSD));
   return rows;
 }
+
+// ---------------------------------------------------------------------------
+// Funding edges
+//
+// Everything above this line is correlation. Everything below is a receipt:
+// somebody actually sent something to this address. That is a categorically
+// stronger claim and the UI must keep the two visually distinct.
+// ---------------------------------------------------------------------------
+
+export type TokenEdge = {
+  src: string;
+  dst: string;
+  transfers: string | null;
+  tokens: string | null;
+  usdMoved: string | null;
+  maxSupplyShare: string | null;
+  preTradeTransfers: string | null;
+  preTradeTokens: string | null;
+  fromCreator: boolean | null;
+  creatorTokens: string | null;
+  firstAt: string | null;
+};
+
+export type NativeEdge = {
+  from: string;
+  to: string;
+  amountETH: string | null;
+  fundsFreshWallet: boolean | null;
+  blockNumber: string | null;
+  timestamp: string | null;
+};
+
+export type Funder = {
+  address: string;
+  /** ETH sent to the subject, summed. */
+  ethIn: number;
+  /** True if any of it landed before the subject had ever sent a transaction. */
+  seededFresh: boolean;
+  /** Distinct tokens moved to the subject by this address. */
+  tokens: number;
+  /** Largest single allocation as a share of supply, 0..1. */
+  maxSupplyShare: number;
+  /** Allocations that landed before the token ever traded. */
+  preTradeTokens: number;
+  /** This address launched at least one of the tokens it sent. */
+  isCreator: boolean;
+  firstAt: number | null;
+};
+
+/**
+ * Collapses both edge families onto one row per counterparty, because the
+ * question a trader asks is "who is behind this wallet", not "which table did
+ * the evidence come from".
+ *
+ * Ranked by how damning the edge is, in this order: seeded the wallet from
+ * empty, got tokens before the market existed, sent by the creator, size.
+ */
+export function buildFunders(
+  tokenEdges: TokenEdge[],
+  nativeEdges: NativeEdge[],
+  limit = 10,
+): Funder[] {
+  const acc = new Map<string, Funder>();
+  const get = (address: string): Funder => {
+    let f = acc.get(address);
+    if (!f) {
+      f = {
+        address,
+        ethIn: 0,
+        seededFresh: false,
+        tokens: 0,
+        maxSupplyShare: 0,
+        preTradeTokens: 0,
+        isCreator: false,
+        firstAt: null,
+      };
+      acc.set(address, f);
+    }
+    return f;
+  };
+
+  for (const e of tokenEdges) {
+    if (!e.src) continue;
+    const f = get(e.src);
+    f.tokens += num(e.tokens);
+    f.maxSupplyShare = Math.max(f.maxSupplyShare, num(e.maxSupplyShare));
+    f.preTradeTokens += num(e.preTradeTokens);
+    f.isCreator = f.isCreator || Boolean(e.fromCreator);
+    const at = num(e.firstAt);
+    if (at > 0 && (f.firstAt === null || at < f.firstAt)) f.firstAt = at;
+  }
+
+  for (const e of nativeEdges) {
+    if (!e.from) continue;
+    const f = get(e.from);
+    f.ethIn += num(e.amountETH);
+    f.seededFresh = f.seededFresh || Boolean(e.fundsFreshWallet);
+    const at = num(e.timestamp);
+    if (at > 0 && (f.firstAt === null || at < f.firstAt)) f.firstAt = at;
+  }
+
+  return [...acc.values()]
+    .sort(
+      (a, b) =>
+        Number(b.seededFresh) - Number(a.seededFresh) ||
+        b.preTradeTokens - a.preTradeTokens ||
+        Number(b.isCreator) - Number(a.isCreator) ||
+        b.maxSupplyShare - a.maxSupplyShare ||
+        b.ethIn - a.ethIn,
+    )
+    .slice(0, limit);
+}

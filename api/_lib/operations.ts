@@ -380,6 +380,59 @@ export const OPERATIONS: Record<string, Op> = {
     normalizeGoldsky: () => ({ peers: [], unavailable: true }),
   },
 
+  /**
+   * The funding graph for one wallet: who put the bag there.
+   *
+   * `funding_edge` is token movement (allocations, airdrops, creator seeds) and
+   * `native_transfer` is ETH (gas and buying power). They answer different
+   * questions and are returned side by side rather than merged, because "this
+   * wallet was handed 4% of supply" and "this wallet was given ETH to trade
+   * with" are not the same claim.
+   *
+   * Inbound is what matters for provenance, so `dst` / `to` are the filters.
+   */
+  WalletFunding: {
+    goldsky: `query WalletFunding { global(id:"1"){ id } }`,
+    envio: `query WalletFunding($wallet:String!, $limit:Int!) {
+      funding_edge(
+        where:{ dst:{_eq:$wallet} },
+        order_by:[{preTradeTransfers:desc},{maxSupplyShare:desc}],
+        limit:$limit
+      ){
+        id src dst transfers tokens usdMoved
+        maxSupplyShare totalSupplyShare
+        preTradeTransfers preTradeTokens
+        fromCreator creatorTokens firstAt lastAt
+      }
+      native_transfer(
+        where:{ to:{_eq:$wallet} },
+        order_by:[{blockNumber:asc}],
+        limit:$limit
+      ){
+        id from to amountETH fundsFreshWallet blockNumber timestamp
+      }
+      wallet_provenance(
+        where:{ wallet:{_eq:$wallet}, anyPreTrade:{_eq:true} },
+        order_by:[{supplyShare:desc}],
+        limit:$limit
+      ){
+        id wallet token_id receipts senders supplyShare valueUSD
+        anyPreTrade fromCreator topSender firstAt
+      }
+    }`,
+    normalizeEnvio: (d) => ({
+      tokenEdges: d.funding_edge ?? [],
+      nativeEdges: d.native_transfer ?? [],
+      provenance: d.wallet_provenance ?? [],
+    }),
+    normalizeGoldsky: () => ({
+      tokenEdges: [],
+      nativeEdges: [],
+      provenance: [],
+      unavailable: true,
+    }),
+  },
+
   TokenHolders: {
     goldsky: `query TokenHolders { global(id:"1"){ id } }`,
     envio: `query TokenHolders($token:String!, $limit:Int!) {

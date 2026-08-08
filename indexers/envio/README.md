@@ -107,6 +107,26 @@ place, so `dev` picks up where it left off.
 `envio reset` is what you need after a config change envio calls incompatible —
 it refuses to resume and tells you so explicitly.
 
+### Snapshots
+
+Any edit to `schema.graphql` or `config.yaml` changes the stored config hash, so
+the next `dev` is a reset in practice: the whole history is re-indexed from
+`start_block`. With the wildcard ERC-20 `Transfer` handler that is ~25M blocks
+and most of a day. A dump is seconds.
+
+```bash
+npm run snapshot            # pg_dump the whole DB → snapshots/ (gitignored)
+npm run snapshot -- at-head # ...with a label in the filename
+npm run snapshot:list       # what exists, and how far synced each one was
+npm run snapshot:restore -- <file> --yes
+```
+
+Take one when the indexer reaches the head, and again before touching the schema.
+The dump includes `envio_chains`, so a restore resumes from that checkpoint
+rather than re-indexing. `restore` refuses while an indexer holds port 9898 —
+stop it first — and the derived analytics views are not part of the restore, so
+follow it with `npm run analytics:apply`.
+
 ### If the port is already in use
 
 ```

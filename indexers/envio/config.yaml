@@ -26,6 +26,8 @@ field_selection:
   transaction_fields:
     - hash
     - from
+    - to
+    - value
 
 contracts:
   # ---------------------------------------------------------------------------
@@ -82,6 +84,21 @@ contracts:
     events:
       - event: "AuctionCreated(address indexed auction, address indexed token, uint256 amount, bytes configData)"
 
+  # ERC-20 transfers, wildcard across every address on the chain.
+  #
+  # Wildcard rather than dynamic registration, for the same reason TokenLaunched
+  # is: atomicity. A launchpad token's initial distribution is emitted in the
+  # SAME TRANSACTION as its creation, so a register-then-index approach would
+  # miss precisely the allocations that matter most — the pre-launch ones.
+  #
+  # The cost is that this matches every ERC-20 on the chain. The handler drops
+  # anything whose address is not a token we already know, which is one indexed
+  # lookup per log and keeps the write path proportional to launchpad activity
+  # rather than to chain activity.
+  - name: ERC20
+    events:
+      - event: "Transfer(address indexed from, address indexed to, uint256 value)"
+
   - name: ContinuousClearingAuction
     events:
       - event: "BidSubmitted(uint256 indexed tick, address indexed bidder, uint256 amount, uint128 shares)"
@@ -132,3 +149,4 @@ chains:
       - name: LaunchStrategy
       - name: AuctionFactory
       - name: ContinuousClearingAuction
+      - name: ERC20

@@ -19,6 +19,9 @@ indexers/envio/db_data/
 apps/dashboard/dist/
 apps/dashboard/.vercel/
 
+# Postgres snapshots (tools/snapshot.mjs) — large binary dumps, local only
+snapshots/
+
 # Tooling
 *.tsbuildinfo
 .vercel/

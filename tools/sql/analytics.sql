@@ -266,3 +266,96 @@ CREATE UNIQUE INDEX wallet_pnl_pkey ON wallet_pnl (id);
 CREATE INDEX wallet_pnl_total_idx ON wallet_pnl ("totalPnlUSD" DESC);
 CREATE INDEX wallet_pnl_roi_idx   ON wallet_pnl ("roi" DESC);
 CREATE INDEX wallet_pnl_last_idx  ON wallet_pnl ("lastTradeAt" DESC);
+
+-- ===========================================================================
+-- Funding graph
+--
+-- Directed address-to-address edges built from TokenTransfer. This is the
+-- layer that turns "these two wallets bought the same things" into "this
+-- wallet was handed its position by that one".
+--
+-- Trading flow is excluded at the source: any transfer whose counterparty is
+-- the v4 PoolManager or the launcher is protocol plumbing, and including it
+-- would make every trader look related to every other trader.
+-- ===========================================================================
+
+DROP MATERIALIZED VIEW IF EXISTS funding_edge CASCADE;
+
+CREATE MATERIALIZED VIEW funding_edge AS
+WITH moves AS (
+  SELECT
+    t."from"      AS src,
+    t."to"        AS dst,
+    t.token_id,
+    t."valueUSD",
+    t."supplyShare",
+    t."preTrade",
+    t."fromCreator",
+    t."timestamp"
+  FROM "TokenTransfer" t
+  WHERE t.kind = 'MOVE'
+    AND NOT t."counterpartyIsPool"
+    AND t."from" <> t."to"
+)
+SELECT
+  src || '-' || dst                                     AS id,
+  src,
+  dst,
+  count(*)                                              AS transfers,
+  count(DISTINCT token_id)                              AS tokens,
+  sum("valueUSD")                                       AS "usdMoved",
+  -- Largest single allocation as a share of supply. The headline number: 0.04
+  -- here means "handed 4% of a token in one move".
+  max("supplyShare")                                    AS "maxSupplyShare",
+  sum("supplyShare")                                    AS "totalSupplyShare",
+  -- Pre-trade moves are allocations, not trades. This count is what separates
+  -- an insider seed from someone settling a bill.
+  count(*) FILTER (WHERE "preTrade")                    AS "preTradeTransfers",
+  count(DISTINCT token_id) FILTER (WHERE "preTrade")    AS "preTradeTokens",
+  bool_or("fromCreator")                                AS "fromCreator",
+  count(DISTINCT token_id) FILTER (WHERE "fromCreator") AS "creatorTokens",
+  min("timestamp")                                      AS "firstAt",
+  max("timestamp")                                      AS "lastAt"
+FROM moves
+GROUP BY src, dst;
+
+CREATE UNIQUE INDEX funding_edge_pkey ON funding_edge (id);
+CREATE INDEX funding_edge_src_idx     ON funding_edge (src);
+CREATE INDEX funding_edge_dst_idx     ON funding_edge (dst);
+CREATE INDEX funding_edge_pre_idx     ON funding_edge ("preTradeTransfers" DESC);
+CREATE INDEX funding_edge_share_idx   ON funding_edge ("maxSupplyShare" DESC);
+
+-- ---------------------------------------------------------------------------
+-- Per-wallet provenance: where did this wallet's bag actually come from?
+--
+-- This is what resolves the `no basis` badge. A wallet flagged there sold more
+-- units than it bought in indexed pools; these rows name the sender, the token
+-- and the share of supply involved.
+-- ---------------------------------------------------------------------------
+
+DROP MATERIALIZED VIEW IF EXISTS wallet_provenance CASCADE;
+
+CREATE MATERIALIZED VIEW wallet_provenance AS
+SELECT
+  t."to" || '-' || t.token_id                          AS id,
+  t."to"                                               AS wallet,
+  t.token_id,
+  count(*)                                             AS receipts,
+  count(DISTINCT t."from")                             AS senders,
+  sum(t."supplyShare")                                 AS "supplyShare",
+  sum(t."valueUSD")                                    AS "valueUSD",
+  bool_or(t."preTrade")                                AS "anyPreTrade",
+  bool_or(t."fromCreator")                             AS "fromCreator",
+  min(t."timestamp")                                   AS "firstAt",
+  -- The single most meaningful sender: the creator if present, otherwise
+  -- whoever moved the largest share of supply.
+  (array_agg(t."from" ORDER BY t."fromCreator" DESC, t."supplyShare" DESC))[1]
+                                                       AS "topSender"
+FROM "TokenTransfer" t
+WHERE t.kind IN ('MOVE', 'MINT')
+  AND NOT t."counterpartyIsPool"
+GROUP BY t."to", t.token_id;
+
+CREATE UNIQUE INDEX wallet_provenance_pkey ON wallet_provenance (id);
+CREATE INDEX wallet_provenance_wallet_idx  ON wallet_provenance (wallet);
+CREATE INDEX wallet_provenance_pre_idx     ON wallet_provenance ("anyPreTrade");

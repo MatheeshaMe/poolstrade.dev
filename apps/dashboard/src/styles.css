@@ -2100,3 +2100,29 @@ body.resizing-y * {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* Funding rows outrank relation rows: these are receipts, not correlations,
+   so they get a lit leading edge and the tags get the alarm colour. */
+.rel.fund .rel-row {
+  background: linear-gradient(to right, var(--accent) 0 2px, transparent 2px);
+}
+
+.fund-tag {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--track);
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 2px 5px;
+  white-space: nowrap;
+}
+
+.fund-tag.hot {
+  color: var(--bad);
+  background: var(--bad-bg);
+  border-color: var(--bad-line);
+}

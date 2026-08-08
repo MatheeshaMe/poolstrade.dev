@@ -384,6 +384,103 @@ type Swap {
   logIndex: BigInt!
 }
 
+# -----------------------------------------------------------------------------
+# Funding graph
+#
+# Swaps say what a wallet did in public. Transfers say who put it there, and on
+# a launchpad that is the whole game: the difference between a wallet that
+# bought its bag on the open market and one that was handed 4% of supply by the
+# creator before the token ever traded is invisible in swap data alone.
+#
+# This is also what finally answers the `no basis` badge. The dashboard already
+# detects wallets that sold more units than they bought in indexed pools and
+# says the units arrived by "airdrop, auction, or transfer" — a shrug. With
+# TokenTransfer indexed it can name the sender.
+# -----------------------------------------------------------------------------
+
+enum TransferKind {
+  "from == 0x0. The initial supply coming into existence."
+  MINT
+  "to == 0x0 (or dead). Supply leaving."
+  BURN
+  "Address to address."
+  MOVE
+}
+
+"""
+One ERC-20 Transfer log on a launchpad token. id = txHash-logIndex.
+
+Transfers emitted by the pool during a swap are indexed too — filtering them
+out here would mean guessing at pool addresses mid-stream. `counterpartyIsPool`
+marks them so consumers can exclude trading flow from the funding graph with a
+where-clause instead of a heuristic.
+"""
+type TokenTransfer {
+  id: ID!
+  token: Token! @index
+
+  from: String! @index
+  to: String! @index
+  kind: TransferKind! @index
+
+  "Raw units."
+  value: BigInt!
+  "Decimal-adjusted."
+  amount: BigDecimal!
+  "amount * token.priceUSD at the time. Zero before the token ever traded."
+  valueUSD: BigDecimal! @index
+
+  """
+  Fraction of totalSupply moved, 0..1. The honest insider metric: before a
+  token trades its USD price is zero, so share of supply is the only thing
+  that means anything about an allocation.
+  """
+  supplyShare: BigDecimal! @index
+
+  """
+  True when the token had never recorded a swap at the moment of this transfer.
+  Pre-trade movement is allocation, not trading, and it is the single highest
+  signal edge on the chain.
+  """
+  preTrade: Boolean! @index
+
+  "True when `from` is the address that launched this token."
+  fromCreator: Boolean! @index
+
+  "True when either side is the launch pool — i.e. this is trading flow."
+  counterpartyIsPool: Boolean! @index
+
+  blockNumber: BigInt! @index
+  timestamp: BigInt! @index
+  transactionHash: String!
+  logIndex: BigInt!
+}
+
+"""
+A native-value transaction between two addresses. id = txHash.
+
+NOT produced by the event indexer — a plain ETH send emits no log, so no
+handler can ever fire for one. These rows are written by tools/funding.mjs,
+which reads transactions from HyperSync directly. See that file for why.
+"""
+type NativeTransfer {
+  id: ID!
+  from: String! @index
+  to: String! @index
+  value: BigInt!
+  amountETH: BigDecimal!
+  valueUSD: BigDecimal! @index
+
+  """
+  True when `to` had never been seen sending a transaction before this one —
+  the signature of a freshly created wallet being funded to go and buy.
+  """
+  fundsFreshWallet: Boolean! @index
+
+  blockNumber: BigInt! @index
+  timestamp: BigInt! @index
+}
+
 "A distinct address that has swapped a given token. id = token-trader"
 type TokenTrader {
   id: ID!

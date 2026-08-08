@@ -32,3 +32,4 @@ export const WALLET_LEADERBOARD = "WalletLeaderboard";
 export const WALLET_DETAIL = "WalletDetail";
 export const TOKEN_HOLDERS = "TokenHolders";
 export const WALLET_PEERS = "WalletPeers";
+export const WALLET_FUNDING = "WalletFunding";

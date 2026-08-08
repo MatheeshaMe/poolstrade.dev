@@ -49,7 +49,11 @@ const PNL_REFRESH_MS = Number(process.env.ANALYTICS_PNL_MS || 300_000);
 /** Dependency order — wallet_pnl reads wallet_token_pnl. */
 const WINDOW_VIEWS = ["token_window_stats"];
 const PNL_VIEWS = ["wallet_token_pnl", "wallet_pnl"];
-const VIEWS = [...WINDOW_VIEWS, ...PNL_VIEWS];
+// Funding views depend only on TokenTransfer, which the indexer appends to and
+// never rewrites, so they age at the same rate as the PnL family and refresh
+// on the same slow cadence.
+const FUNDING_VIEWS = ["funding_edge", "wallet_provenance"];
+const VIEWS = [...WINDOW_VIEWS, ...PNL_VIEWS, ...FUNDING_VIEWS];
 
 // --- plumbing --------------------------------------------------------------
 
