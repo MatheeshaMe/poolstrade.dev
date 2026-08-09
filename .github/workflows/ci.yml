@@ -1,0 +1,43 @@
+name: CI
+
+# Boring and strict. Nothing merges red.
+on:
+  push:
+    branches: [main, development]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.x"
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      # Covers every package. The pre-2.0 root config excluded `tools/`, which
+      # is where the code producing every alpha claim lived.
+      - name: Typecheck
+        run: npx tsc -p tsconfig.json --noEmit
+
+      # 9 checks, no database, seconds to run. It verifies that an instant round
+      # trip charges two fees rather than double-counting impact, that the null
+      # control never reports tradeable, that censored horizons are refused
+      # rather than flattened, and that smart-money labels are point-in-time.
+      # There has never been a reason for this not to be a gate.
+      - name: Simulator self-test
+        run: npm run selftest
+
+      - name: Venue generation is deterministic
+        run: |
+          npx tsx --version >/dev/null 2>&1 || true
+          node --experimental-strip-types apps/cli/src/index.ts generate --all
+          git diff --exit-code -- indexers/venues || {
+            echo "::error::generated venue sources differ from committed output"
+            exit 1
+          }

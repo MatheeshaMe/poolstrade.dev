@@ -1,0 +1,7 @@
+{
+  "name": "@platform/ingest",
+  "private": true,
+  "type": "module",
+  "exports": { "./generate.js": "./src/generate.ts" },
+  "dependencies": { "@platform/domain": "*" }
+}

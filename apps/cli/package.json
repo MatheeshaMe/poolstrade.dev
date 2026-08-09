@@ -1,0 +1,7 @@
+{
+  "name": "@platform/cli",
+  "private": true,
+  "type": "module",
+  "bin": { "platform": "./src/index.ts" },
+  "dependencies": { "@platform/domain": "*", "@platform/ingest": "*" }
+}

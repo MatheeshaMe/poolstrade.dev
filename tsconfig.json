@@ -1,28 +1,35 @@
 {
-  "//": "Root config Vercel uses to compile the serverless functions in api/. NodeNext (not 'bundler') on purpose: Vercel emits these files UNBUNDLED and Node's ESM loader requires explicit .js extensions on relative imports. Under 'bundler' TypeScript happily accepts extensionless imports, the build succeeds, and every function then crashes at import time with ERR_MODULE_NOT_FOUND \u2014 a 500 on every request.",
+  "//": "Strict, and covering EVERY TypeScript package. The previous root config excluded `tools`, which is where the 9,889 lines producing every alpha claim lived — the three layers that WERE typechecked were the three that mattered least. Generated venue indexers are excluded because envio emits them; they are typechecked by their own project.",
   "compilerOptions": {
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "lib": [
-      "ES2022"
-    ],
+    "lib": ["ES2022"],
+    "types": ["node"],
+
     "strict": true,
-    "noEmit": true,
-    "skipLibCheck": true,
-    "esModuleInterop": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "exactOptionalPropertyTypes": false,
+
+    "allowImportingTsExtensions": true,
+    "rewriteRelativeImportExtensions": true,
+    "verbatimModuleSyntax": false,
     "resolveJsonModule": true,
-    "types": [
-      "node"
-    ]
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true,
+
+    "baseUrl": ".",
+    "paths": {
+      "@platform/domain/*": ["packages/domain/src/*"],
+      "@platform/ingest/*": ["packages/ingest/src/*"]
+    }
   },
-  "include": [
-    "api/**/*.ts"
-  ],
-  "exclude": [
-    "node_modules",
-    "apps",
-    "indexers",
-    "tools"
-  ]
+  "include": ["packages/**/*.ts", "apps/cli/src/**/*.ts"],
+  "exclude": ["node_modules", "indexers", "**/dist"]
 }

@@ -1,0 +1,9 @@
+{
+  "name": "@platform/domain",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./types.js": "./src/types.ts",
+    "./venues.js": "./src/venues.ts"
+  }
+}
