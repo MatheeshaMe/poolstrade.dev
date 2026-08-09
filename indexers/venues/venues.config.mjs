@@ -15,6 +15,23 @@
  * manage, and cross-venue research is a single connection with schema-qualified
  * table names rather than N connections that have to be joined in application
  * code.
+ *
+ * TWO THINGS THAT ARE NOT ISOLATED BY THE SCHEMA, AND ARE HANDLED EXPLICITLY:
+ *
+ *   1. Hasura metadata. Envio auto-tracks its tables on startup, and Hasura is
+ *      global — so a venue re-points shared names like `chain_metadata` at its
+ *      own schema. Observed live: the dashboard began reporting Base's head as
+ *      the launchpad's, and `Launch` disappeared from the GraphQL API entirely.
+ *      Every generated venue therefore sets `ENVIO_HASURA=false`. Venues are
+ *      research inputs read over SQL and have no reason to be in the API.
+ *
+ *      If it happens anyway, recovery is to re-track the launchpad's tables and
+ *      re-grant the `public` role select on them (Hasura's
+ *      HASURA_GRAPHQL_UNAUTHORIZED_ROLE here is `public`). Restarting
+ *      `npm run envio:dev` does the same thing from the authoritative side.
+ *
+ *   2. The metrics port. A collision makes the process exit, so each venue
+ *      declares its own `indexerPort`.
  * ---------------------------------------------------------------------------
  *
  * A NOTE ON WHAT "THE SAME SIGNAL" MEANS ACROSS VENUES

@@ -286,13 +286,19 @@ async function gql(url, query, timeoutMs = 15000) {
 
 const eData = await gql(
   ENVIO_URL,
-  "{ chain_metadata { latest_processed_block block_height } }"
+  // Scoped to chain 4663. Hasura now exposes every venue schema, so an
+  // unfiltered chain_metadata returns whichever row sorts first — which made
+  // this report a Base head as if it were the launchpad's.
+  "{ chain_metadata(where:{chain_id:{_eq:4663}}) { latest_processed_block block_height } }"
 );
 if (!eData) skip("envio endpoint unreachable (run `npm run envio:dev`)");
+else if (!eData.chain_metadata?.length) fail("no chain_metadata row for chain 4663");
 else {
   const c = eData.chain_metadata[0];
+  const behind = c.block_height - c.latest_processed_block;
   ok(
-    `envio healthy at block ${c.latest_processed_block.toLocaleString()} / ${c.block_height.toLocaleString()}`
+    `launchpad indexer at block ${c.latest_processed_block.toLocaleString()} / ` +
+      `${c.block_height.toLocaleString()} (${behind} behind)`
   );
 }
 

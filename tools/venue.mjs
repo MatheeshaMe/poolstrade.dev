@@ -383,6 +383,12 @@ ENVIO_PG_SCHEMA=${v.schema}
 # Each venue needs its own metrics port; the launchpad indexer owns 9898 and a
 # collision makes the process exit rather than degrade.
 ENVIO_INDEXER_PORT=${v.indexerPort}
+# Do NOT touch Hasura. Envio auto-tracks its tables on startup, and because
+# Hasura is shared with the launchpad that re-points shared names like
+# \`chain_metadata\` at this venue's schema — which silently made the dashboard
+# report Base's head as the launchpad's. Venues are research inputs, read over
+# SQL; they have no reason to be in the GraphQL layer.
+ENVIO_HASURA=false
 ENVIO_TUI=false
 `,
   );
