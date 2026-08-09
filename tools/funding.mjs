@@ -35,13 +35,10 @@
  * tracks first-seen block per address as it goes.
  */
 
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-
-const exec = promisify(execFile);
 
 const HYPERSYNC = process.env.HYPERSYNC_URL || "https://4663.hypersync.xyz";
 
@@ -70,20 +67,33 @@ const PG_USER = process.env.ENVIO_PG_USER || "postgres";
 const PG_DB = process.env.ENVIO_PG_DB || "envio-dev";
 const DATABASE_URL = process.env.DATABASE_URL || "";
 
-/** Same escape hatch analytics.mjs uses: docker exec, or a real host. */
-async function psql(sql) {
-  if (DATABASE_URL) {
-    const { stdout } = await exec("psql", [DATABASE_URL, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql], {
-      maxBuffer: 1 << 28,
+/**
+ * Same escape hatch analytics.mjs uses: docker exec, or a real host.
+ *
+ * SQL goes over **stdin**, never `-c`. A batch insert of a few thousand funding
+ * edges is hundreds of kilobytes, which exceeds the argv limit and fails with a
+ * truncated error that reads like a SQL problem rather than a size problem.
+ */
+function psql(sql) {
+  const [cmd, base] = DATABASE_URL
+    ? ["psql", [DATABASE_URL]]
+    : ["docker", ["exec", "-i", PG_CONTAINER, "psql", "-U", PG_USER, "-d", PG_DB]];
+  return new Promise((resolve, reject) => {
+    const child = spawn(cmd, [...base, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-f", "-"], {
+      stdio: ["pipe", "pipe", "pipe"],
     });
-    return stdout;
-  }
-  const { stdout } = await exec(
-    "docker",
-    ["exec", "-i", PG_CONTAINER, "psql", "-U", PG_USER, "-d", PG_DB, "-v", "ON_ERROR_STOP=1", "-t", "-A", "-c", sql],
-    { maxBuffer: 1 << 28 },
-  );
-  return stdout;
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", reject);
+    child.on("close", (c) =>
+      c === 0 ? resolve(out) : reject(new Error(`psql exited ${c}\n${err.trim().slice(0, 500)}`)),
+    );
+    child.stdin.end(sql);
+  });
 }
 
 const DDL = `
@@ -115,7 +125,55 @@ CREATE TABLE IF NOT EXISTS funding_cursor (
 );
 `;
 
+/**
+ * Largest number of addresses to put in a single request.
+ *
+ * Each appears twice (once under `to`, once under `from`) at ~45 bytes, so
+ * 4,000 addresses is roughly 360 KB — comfortably inside the 2 MB limit with
+ * room for the rest of the body.
+ */
+const MAX_ADDRS_PER_REQUEST = Number(process.env.FUNDING_MAX_ADDRS || 4000);
+
+/**
+ * Issue one request per address group and merge.
+ *
+ * The previous version chunked the address list and then put **every chunk into
+ * the same body**, so chunking reduced nothing and the request grew with the
+ * wallet set until it exceeded the limit. Splitting has to happen at the
+ * request boundary, not inside it.
+ *
+ * `next_block` is merged with `min` across groups: each group may scan a
+ * different distance, and advancing to the furthest would skip blocks for the
+ * groups that lagged. Re-reading a range is harmless — the insert is
+ * idempotent — whereas skipping one loses funding edges silently.
+ */
 async function query(fromBlock, addressChunks) {
+  const flat = addressChunks.flat();
+  const groups = [];
+  for (let i = 0; i < flat.length; i += MAX_ADDRS_PER_REQUEST)
+    groups.push(flat.slice(i, i + MAX_ADDRS_PER_REQUEST));
+
+  const merged = { data: [], archive_height: 0 };
+  const advances = [];
+  for (const g of groups) {
+    const res = await queryOne(fromBlock, [g]);
+    if (res.data) merged.data.push(...res.data);
+    const nb = Number(res.next_block ?? fromBlock);
+    if (nb > fromBlock) advances.push(nb);
+    merged.archive_height = Math.max(merged.archive_height, Number(res.archive_height || 0));
+  }
+  /**
+   * Advance to the SMALLEST forward step any group made, so no group is skipped
+   * past blocks it has not scanned. Groups that reported no advance at all are
+   * excluded rather than pinning the cursor — including them makes `min` equal
+   * to `fromBlock`, the caller reads that as "caught up", and the crawl stops
+   * after a single page.
+   */
+  merged.next_block = advances.length ? Math.min(...advances) : fromBlock;
+  return merged;
+}
+
+async function queryOne(fromBlock, addressChunks) {
   // Scoped, not chain-wide. Unfiltered, the first 4,400 blocks alone carry
   // 9,233 value transfers — across 24.5M blocks that is tens of millions of
   // rows, essentially all of it about addresses that never touch a launch.
@@ -157,12 +215,12 @@ async function query(fromBlock, addressChunks) {
     if (res.ok) return res.json();
 
     const retryable = res.status === 429 || res.status >= 500;
-    if (!retryable || attempt >= 6) {
+    if (!retryable || attempt >= 12) {
       throw new Error(
         `hypersync ${res.status}: ${(await res.text()).slice(0, 300)}`,
       );
     }
-    const wait = Math.min(30_000, 1000 * 2 ** attempt);
+    const wait = Math.min(60_000, 1500 * 2 ** attempt);
     console.warn(`hypersync ${res.status} — retrying in ${wait / 1000}s`);
     await new Promise((r) => setTimeout(r, wait));
   }
@@ -254,12 +312,34 @@ async function markFresh() {
  * from the indexer's own tables so the crawl stays in step with the dataset the
  * dashboard serves, instead of scanning the chain for strangers.
  */
-async function launchpadAddresses() {
-  const out = await psql(
-    `SELECT DISTINCT origin FROM "Swap" WHERE origin IS NOT NULL
-     UNION
-     SELECT DISTINCT address FROM "Creator" WHERE address IS NOT NULL;`,
-  );
+/**
+ * The addresses whose funding edges we actually need.
+ *
+ * `early` (the default) is creators plus the wallets that bought in a launch's
+ * first three blocks — about 12k addresses. That is the population the funder
+ * hypothesis is about: who paid for the people who show up first.
+ *
+ * `all` is every address that has ever swapped — 90k of them, which at ~45
+ * bytes each and sent for both `to` and `from` is an 8 MB filter against a 2 MB
+ * request limit. That is what produced the `hypersync 413` failure, and it was
+ * fetching funding edges for tens of thousands of wallets that never appear
+ * early in anything.
+ */
+async function launchpadAddresses(scope = "early") {
+  const sql =
+    scope === "all"
+      ? `SELECT DISTINCT origin FROM "Swap" WHERE origin IS NOT NULL
+         UNION
+         SELECT DISTINCT address FROM "Creator" WHERE address IS NOT NULL;`
+      : `WITH fb AS (
+           SELECT s.launch_id, min(s."blockNumber") AS b
+           FROM "Swap" s JOIN "Launch" l ON l.id = s.launch_id AND l.pool_id = s.pool_id
+           GROUP BY 1)
+         SELECT DISTINCT s.origin FROM "Swap" s JOIN fb ON fb.launch_id = s.launch_id
+         WHERE s."isBuy" AND s."blockNumber" <= fb.b + 2
+         UNION
+         SELECT DISTINCT address FROM "Creator" WHERE address IS NOT NULL;`;
+  const out = await psql(sql);
   return out
     .split("\n")
     .map((l) => l.trim().toLowerCase())
@@ -276,7 +356,7 @@ function chunk(list, size = 1000) {
 async function run(fromBlock, follow) {
   await psql(DDL);
 
-  const addresses = await launchpadAddresses();
+  const addresses = await launchpadAddresses(process.env.FUNDING_SCOPE || "early");
   if (addresses.length === 0) {
     console.error(
       "No launchpad addresses in Postgres yet — run the indexer first.",
@@ -294,8 +374,32 @@ async function run(fromBlock, follow) {
     cursor = Number(out.trim() || DEFAULT_FROM);
   }
 
+  /**
+   * Consecutive page failures before giving up entirely.
+   *
+   * A backfill over 31 million blocks is thousands of sequential pages sharing
+   * one API token with the indexer, so a stretch of sustained 429s is a normal
+   * event rather than a fault. Exiting on it means a crawl that dies at hour two
+   * of eight and loses nothing but does not finish either — the cursor is
+   * persisted, so the correct behaviour is to wait longer and carry on.
+   */
+  let consecutiveFailures = 0;
+
   for (;;) {
-    const page = await query(cursor, chunks);
+    let page;
+    try {
+      page = await query(cursor, chunks);
+      consecutiveFailures = 0;
+    } catch (err) {
+      consecutiveFailures += 1;
+      if (consecutiveFailures >= 20) throw err;
+      const wait = Math.min(300_000, 10_000 * consecutiveFailures);
+      console.warn(
+        `page failed at block ${cursor} (${consecutiveFailures}/20): ${err.message.slice(0, 120)} — waiting ${wait / 1000}s`,
+      );
+      await new Promise((r) => setTimeout(r, wait));
+      continue;
+    }
     const txs = page.data?.flatMap((b) => b.transactions ?? []) ?? [];
     const blockTs = new Map();
     for (const b of page.data ?? []) {
@@ -314,7 +418,8 @@ async function run(fromBlock, follow) {
       `blocks ${cursor}..${next}${head ? `/${head}` : ""} · ${txs.length} tx · ${written} value transfers`,
     );
 
-    if (next > cursor) {
+    const advanced = next > cursor;
+    if (advanced) {
       cursor = next;
       await psql(
         `INSERT INTO funding_cursor (id,"blockNumber") VALUES ('native',${cursor})
@@ -322,8 +427,15 @@ async function run(fromBlock, follow) {
       );
     }
 
-    // Caught up: settle the fresh-wallet flags, then either stop or idle.
-    if (next <= cursor || (head && cursor >= head)) {
+    /**
+     * Caught up: settle the fresh-wallet flags, then either stop or idle.
+     *
+     * `advanced` is captured BEFORE `cursor` is reassigned above. Testing
+     * `next <= cursor` here reads the freshly-updated cursor, so it is true on
+     * every iteration and the crawl exits after a single page — which is why
+     * `native_transfer` has been empty rather than merely unpopulated.
+     */
+    if (!advanced || (head && cursor >= head)) {
       await markFresh();
       if (!follow) break;
       await new Promise((r) => setTimeout(r, 2000));

@@ -15,6 +15,13 @@ export const SMART_PNL_USD = Number(process.env.RESEARCH_SMART_PNL_USD || 1000);
 export const BIN_SECONDS = Number(process.env.RESEARCH_BIN_SECONDS || 60);
 
 /**
+ * Smallest pre-trade transfer that counts as an allocation, as a share of
+ * supply. One part in a million; below this it is a probe or a rounding
+ * remainder, not somebody being handed inventory.
+ */
+export const PRETRADE_DUST_SHARE = Number(process.env.RESEARCH_PRETRADE_DUST || 1e-6);
+
+/**
  * Annotate every swap with the swapper's realized PnL *as of immediately
  * before that swap*.
  *
@@ -220,4 +227,73 @@ export function sumRange(bins, field, from, to) {
   let acc = 0;
   for (let i = Math.max(0, from); i < Math.min(bins.length, to); i++) acc += bins[i][field] || 0;
   return acc;
+}
+
+/**
+ * Pre-trade allocation concentration (SPEC A3).
+ *
+ * Who was handed supply *before a price existed*. This is the most genuinely
+ * pre-price feature available on this chain: it is fixed before the first swap,
+ * so it cannot be a restatement of who bought early, and unlike every
+ * participation feature it is not a disguised copy of price momentum.
+ *
+ * The claim it exists to test is mechanical rather than behavioural — a wallet
+ * holding 30% of supply at zero cost basis is the marginal seller, and the
+ * price has to absorb them before it can do anything else.
+ */
+export function preTradeConcentration(tl) {
+  const byRecipient = new Map();
+  let creatorRetained = 0;
+
+  for (const t of tl.preTrade) {
+    const share = t.supplyShare || 0;
+    // Dust is not an allocation. Most pre-trade transfers on this chain are a
+    // few hundred wei — probe transactions and rounding — and counting them
+    // makes the median launch look "diffusely allocated" when in fact nothing
+    // was allocated at all. Without this floor the tercile cut lands at 2e-25
+    // and the hypothesis selects noise.
+    if (!(share >= PRETRADE_DUST_SHARE)) continue;
+    byRecipient.set(t.recipient, (byRecipient.get(t.recipient) || 0) + share);
+    if (t.fromCreator) creatorRetained += share;
+  }
+
+  const shares = [...byRecipient.values()].sort((a, b) => b - a);
+  const topN = (n) => shares.slice(0, n).reduce((a, b) => a + b, 0);
+
+  return {
+    nRecipients: shares.length,
+    top1: shares[0] || 0,
+    top5: topN(5),
+    top10: topN(10),
+    total: topN(shares.length),
+    creatorRetained,
+    /**
+     * Herfindahl over the pre-trade allocation. Distinguishes "one whale" from
+     * "fifty wallets with 2% each", which top-5 alone cannot.
+     */
+    hhi: shares.reduce((a, s) => a + s * s, 0),
+  };
+}
+
+/**
+ * Cheapest same-token venue that existed at time `ts`.
+ *
+ * Point-in-time by construction: a pool created after `ts` is not a venue you
+ * could have used. Fee tiers on this chain span 1 pip to 320,000 pips, so which
+ * door you walk through is worth more than most signals (SPEC II.2).
+ */
+export function cheapestVenueAt(tl, ts, canonicalFeePips) {
+  let best = canonicalFeePips;
+  let bestPool = null;
+  for (const p of tl.altPools) {
+    if (p.createdAt > ts) continue;
+    // A venue with almost no flow is a quote, not a market; requiring some
+    // history keeps this from "discovering" free execution in a dead pool.
+    if (p.swaps < 50) continue;
+    if (p.feePips > 0 && p.feePips < best) {
+      best = p.feePips;
+      bestPool = p.pool;
+    }
+  }
+  return { feePips: best, pool: bestPool };
 }

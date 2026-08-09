@@ -8,264 +8,69 @@
  *    realistic fills and costs and no knowledge of the future, what would have
  *    happened — and is it distinguishable from doing it at random?"
  *
- * Three things make an on-chain backtest lie, and each is handled explicitly:
+ * Five things make an on-chain backtest lie, and each is handled explicitly:
  *
- *   1. Look-ahead. Signals read bin prefixes only; smart-money labels are
- *      rebuilt chronologically (see features.mjs). Fills happen on a swap that
- *      is strictly after the trigger — you cannot trade the print that told you.
- *   2. Survivorship. The cohort includes launches that died. They are the
- *      denominator; dropping them invents a strategy.
- *   3. Overfitting. Every result is reported on a time-split holdout the
- *      thresholds were not tuned on, and a train-only edge is called out.
+ *   1. **Look-ahead.** Signals read bin prefixes only; smart-money labels are
+ *      rebuilt chronologically; pool state is read at or before the trigger.
+ *      Fills happen strictly after the trigger — you cannot trade the print
+ *      that told you to trade.
+ *   2. **Survivorship.** The cohort includes launches that died within minutes.
+ *      They are the denominator; dropping them invents a strategy.
+ *   3. **Overfitting.** Thresholds are fitted on train, frozen, and applied
+ *      unchanged to holdout. A train-only edge is called out as such.
+ *   4. **Fake sample size.** Intervals resample tokens, not trades. The top
+ *      launch is a quarter of all trading; treating its 100,000 swaps as
+ *      100,000 independent observations is the easiest way to be confidently
+ *      wrong.
+ *   5. **Right-censoring.** The tape ends at the sync frontier. A horizon that
+ *      runs past it has an unknown outcome, and the newest launches — which are
+ *      exactly the holdout — are the most affected. Censored positions are
+ *      excluded and counted, never exited at the last print and called a
+ *      24-hour return.
  */
 
-import { buildBins, buildBidBins } from "./features.mjs";
+import { buildBins, buildBidBins, annotateSmartMoney } from "./features.mjs";
+import {
+  simulatePosition,
+  triggerContext,
+  runLadder,
+  SIZE_LADDER,
+  BENCHMARK_SIZE_USD,
+  HORIZONS,
+  EXIT_RULES,
+  GAS_ROUND_TRIP_USD,
+} from "./outcomes.mjs";
+import { summarize, verdict, residualise, medianPValue, median, MIN_SAMPLES, MIN_DISTINCT_TOKENS } from "./stats.mjs";
+import { C2 } from "./hypotheses.mjs";
 
-/** Execution assumptions. Deliberately pessimistic — being wrong here is expensive. */
-export const DEFAULT_COSTS = {
-  /** Price impact + spread paid on entry and again on exit, in basis points. */
-  slippageBps: Number(process.env.RESEARCH_SLIPPAGE_BPS || 150),
-  /** Pool fee per side, bps. Overridden per-launch by the pool's own fee when known. */
-  feeBps: Number(process.env.RESEARCH_FEE_BPS || 100),
-  /** Flat gas cost per round trip, USD. */
-  gasUsd: Number(process.env.RESEARCH_GAS_USD || 0.5),
-  /** Fixed notional per trade, USD. Constant sizing keeps EV interpretable. */
-  positionUsd: Number(process.env.RESEARCH_POSITION_USD || 100),
+export const TRAIN_FRACTION = Number(process.env.RESEARCH_TRAIN_FRACTION || 0.7);
+
+/**
+ * The latest a rule is allowed to fire, in seconds past first swap.
+ *
+ * Used as slack when deciding which launches are observable for a horizon, so
+ * every hypothesis is judged on the same population and cross-hypothesis
+ * comparison means something.
+ */
+export const MAX_TRIGGER_AGE_S = Number(process.env.RESEARCH_MAX_TRIGGER_AGE_S || 3600);
+
+/** Named exit rules, resolved from the string ids the CLI accepts. */
+export const EXIT_BY_ID = {
+  hold: EXIT_RULES.horizon,
+  dd20: EXIT_RULES.drawdown(0.2),
+  dd35: EXIT_RULES.drawdown(0.35),
+  dd50: EXIT_RULES.drawdown(0.5),
+  flow: EXIT_RULES.flowFlip,
+  lppull: EXIT_RULES.liquidityPull,
+  prot20: EXIT_RULES.protective(0.2),
+  prot35: EXIT_RULES.protective(0.35),
 };
 
-/** Forward horizons to measure, in seconds. */
-export const HORIZONS = [
-  { label: "1h", seconds: 3600 },
-  { label: "6h", seconds: 21600 },
-  { label: "24h", seconds: 86400 },
-];
-
-const MIN_SAMPLES = Number(process.env.RESEARCH_MIN_SAMPLES || 30);
-
-// --- execution -------------------------------------------------------------
-
-/**
- * Simulate one trade.
- *
- * Entry is the first swap strictly after `triggerTs`. If no such swap exists,
- * there is no fill and the trade never happened — it is not a loss, it is a
- * missed signal, and it is counted separately so a rule that mostly cannot be
- * filled is visible as such rather than silently flattering the average.
- */
-export function simulateTrade(tl, triggerTs, horizonSeconds, costs) {
-  const swaps = tl.swaps;
-
-  let entryIdx = -1;
-  for (let i = 0; i < swaps.length; i++) {
-    if (swaps[i].ts > triggerTs) {
-      entryIdx = i;
-      break;
-    }
-  }
-  if (entryIdx === -1) return { filled: false };
-
-  const entry = swaps[entryIdx];
-  if (!(entry.price > 0)) return { filled: false };
-
-  const feeBps = tl.poolFee > 0 ? tl.poolFee / 100 : costs.feeBps;
-  const costRate = (costs.slippageBps + feeBps) / 10_000;
-
-  const entryPrice = entry.price * (1 + costRate);
-  const deadline = entry.ts + horizonSeconds;
-
-  // Exit at the last observed price inside the horizon.
-  let exitRaw = entry.price;
-  let exitTs = entry.ts;
-  let swapsAfter = 0;
-  for (let i = entryIdx + 1; i < swaps.length; i++) {
-    if (swaps[i].ts > deadline) break;
-    if (swaps[i].price > 0) {
-      exitRaw = swaps[i].price;
-      exitTs = swaps[i].ts;
-    }
-    swapsAfter += 1;
-  }
-
-  const exitPrice = exitRaw * (1 - costRate);
-  const grossReturn = (exitPrice - entryPrice) / entryPrice;
-  const netUsd = costs.positionUsd * grossReturn - costs.gasUsd;
-
-  /**
-   * A token that printed almost nothing after entry could not actually have
-   * been exited at screen price — the same fiction `wallet_token_pnl` caps with
-   * 24h volume. Rather than pick one convention, both are carried and the
-   * verdict is only trusted when they agree.
-   */
-  const illiquid = swapsAfter < 3;
-
-  return {
-    filled: true,
-    entryTs: entry.ts,
-    exitTs,
-    entryPrice,
-    exitPrice,
-    swapsAfter,
-    illiquid,
-    returnOptimistic: grossReturn - costs.gasUsd / costs.positionUsd,
-    returnPessimistic: illiquid ? -1 : grossReturn - costs.gasUsd / costs.positionUsd,
-    netUsd,
-  };
-}
-
-// --- statistics ------------------------------------------------------------
-
-const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
-
-function median(xs) {
-  if (!xs.length) return 0;
-  const s = [...xs].sort((a, b) => a - b);
-  const m = s.length >> 1;
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-/**
- * Bootstrap CI on the mean.
- *
- * Launch returns are violently non-normal — most are small negatives and a
- * couple are +900% — so a t-interval would be nonsense. Resampling makes no
- * distributional claim.
- */
-function bootstrapCI(xs, { iterations = 2000, alpha = 0.05, seed = 42 } = {}) {
-  if (xs.length < 2) return [NaN, NaN];
-  let state = seed >>> 0;
-  const rand = () => {
-    // xorshift32 — deterministic, so two runs of the same data agree.
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return ((state >>> 0) % 1_000_000) / 1_000_000;
-  };
-
-  const means = [];
-  for (let i = 0; i < iterations; i++) {
-    let acc = 0;
-    for (let j = 0; j < xs.length; j++) acc += xs[Math.floor(rand() * xs.length)];
-    means.push(acc / xs.length);
-  }
-  means.sort((a, b) => a - b);
-  const lo = means[Math.floor((alpha / 2) * means.length)];
-  const hi = means[Math.floor((1 - alpha / 2) * means.length)];
-  return [lo, hi];
-}
-
-function summarize(returns) {
-  const [lo, hi] = bootstrapCI(returns);
-  return {
-    n: returns.length,
-    mean: mean(returns),
-    median: median(returns),
-    hitRate: returns.length ? returns.filter((r) => r > 0).length / returns.length : 0,
-    ciLow: lo,
-    ciHigh: hi,
-  };
-}
-
-/**
- * Verdict.
- *
- * "Insufficient evidence" is a first-class outcome and by far the most common
- * honest one. A rule is only called +EV when the interval clears zero on the
- * pessimistic convention too, and when it beats unconditional entry — a rule
- * that makes money only because launchpad tokens happened to go up in the
- * sample is not a rule, it is beta.
- */
-function verdict(signal, signalPessimistic, base) {
-  if (signal.n < MIN_SAMPLES) return "INSUFFICIENT EVIDENCE";
-  if (signal.ciLow > 0 && signalPessimistic.ciLow > 0 && signal.mean > base.mean) return "+EV";
-  if (signal.ciHigh < 0) return "-EV";
-  return "INCONCLUSIVE";
-}
-
-// --- the run ---------------------------------------------------------------
-
-/**
- * Evaluate one hypothesis over one cohort.
- *
- * The base rate is not "the market". It is the same cohort entered
- * unconditionally at the signal's own median trigger minute, so signal and
- * control differ in *when they were told to buy* and nothing else. Comparing
- * against entry-at-minute-zero instead would let launch-minute drift do the
- * work.
- */
-function evaluate(cohort, hypothesis, horizon, costs) {
-  const triggers = [];
-  for (const tl of cohort) {
-    if (!hypothesis.eligible(tl)) continue;
-    const fire = hypothesis.trigger(tl);
-    if (fire === null || fire === undefined) continue;
-    triggers.push({ tl, triggerTs: fire.ts, minute: fire.minute });
-  }
-
-  const sigOpt = [];
-  const sigPess = [];
-  let unfilled = 0;
-  const examples = [];
-
-  for (const t of triggers) {
-    const trade = simulateTrade(t.tl, t.triggerTs, horizon.seconds, costs);
-    if (!trade.filled) {
-      unfilled += 1;
-      continue;
-    }
-    sigOpt.push(trade.returnOptimistic);
-    sigPess.push(trade.returnPessimistic);
-    if (examples.length < 5)
-      examples.push({ launch: t.tl.launch, symbol: t.tl.symbol, minute: t.minute, ret: trade.returnOptimistic });
-  }
-
-  const medianMinute = triggers.length
-    ? median(triggers.map((t) => t.minute))
-    : 5;
-
-  // Control: every eligible launch, entered at the same age, no condition.
-  const baseOpt = [];
-  for (const tl of cohort) {
-    if (!hypothesis.eligible(tl)) continue;
-    if (!tl.firstSwapAt) continue;
-    const ts = tl.firstSwapAt + medianMinute * 60;
-    const trade = simulateTrade(tl, ts, horizon.seconds, costs);
-    if (trade.filled) baseOpt.push(trade.returnOptimistic);
-  }
-
-  const signal = summarize(sigOpt);
-  const signalPess = summarize(sigPess);
-  const base = summarize(baseOpt);
-
-  return {
-    horizon: horizon.label,
-    triggered: triggers.length,
-    unfilled,
-    medianTriggerMinute: medianMinute,
-    signal,
-    signalPessimistic: signalPess,
-    base,
-    lift: signal.mean - base.mean,
-    verdict: verdict(signal, signalPess, base),
-    examples,
-  };
-}
-
-/**
- * Split the cohort in time.
- *
- * Random splits leak: two launches minutes apart share a market regime, so a
- * random holdout is not out-of-sample in any way that matters. Splitting by
- * launch time means the holdout is genuinely later.
- */
-export function timeSplit(timelines, fraction = 0.7) {
-  const all = [...timelines.values()].filter((t) => t.createdAt > 0);
-  all.sort((a, b) => a.createdAt - b.createdAt);
-  const cut = Math.floor(all.length * fraction);
-  return { train: all.slice(0, cut), holdout: all.slice(cut) };
-}
+// --- preparation -----------------------------------------------------------
 
 /** Attach bins once, so every hypothesis reads the same precomputed timeline. */
 export function prepare(timelines) {
+  annotateSmartMoney(timelines);
   for (const tl of timelines.values()) {
     tl.bins = buildBins(tl);
     tl.bidBins = buildBidBins(tl);
@@ -273,16 +78,355 @@ export function prepare(timelines) {
   return timelines;
 }
 
-export function runHypothesis(hypothesis, split, { costs = DEFAULT_COSTS } = {}) {
-  const out = { id: hypothesis.id, title: hypothesis.title, rationale: hypothesis.rationale, results: [] };
+/**
+ * Split the cohort in time, within the horizon-observable population.
+ *
+ * Random splits leak: two launches minutes apart share a market regime, so a
+ * random holdout is not out-of-sample in any way that matters. Splitting by
+ * launch creation time means the holdout is genuinely later.
+ *
+ * `minForwardS` is what makes this correct on a still-syncing chain. The tape
+ * ends at the sync frontier, and the newest launches have almost no forward
+ * data — the last decile has a median of 0.3 hours. A plain 70/30 split by
+ * launch time puts *all* of those in the holdout, so at a 24-hour horizon the
+ * holdout is not a hard test, it is an empty one, and every rule comes back
+ * "nothing survived" regardless of merit.
+ *
+ * The fix is to split within the population that can actually be observed for
+ * the horizon in question. This is *administrative* censoring — the frontier is
+ * wherever the indexer happened to reach, which is independent of how any token
+ * performed — so dropping unobservable launches is unbiased, unlike dropping
+ * launches for having died, which is not.
+ *
+ * The cost is an honest one: at long horizons the cohort shrinks, and the
+ * caller is told by how much.
+ */
+export function timeSplit(timelines, fraction = TRAIN_FRACTION, { minForwardS = 0 } = {}) {
+  const all = [...timelines.values()].filter((t) => t.createdAt > 0);
+  const observable = all.filter(
+    (t) => !minForwardS || (t.firstSwapAt > 0 && t.firstSwapAt + minForwardS <= t.tapeEndTs),
+  );
+  observable.sort((a, b) => a.createdAt - b.createdAt);
+  const cut = Math.floor(observable.length * fraction);
+  return {
+    train: observable.slice(0, cut),
+    holdout: observable.slice(cut),
+    /** Launches excluded because the horizon runs past the end of the tape. */
+    censoredOut: all.filter((t) => t.firstSwapAt > 0).length - observable.filter((t) => t.firstSwapAt > 0).length,
+    observable: observable.length,
+    total: all.length,
+  };
+}
+
+// --- trigger collection ----------------------------------------------------
+
+/** Memoised point-in-time context, keyed by (launch, ts). Capacity is not cheap. */
+function makeContextCache() {
+  const cache = new Map();
+  return (tl, ts) => {
+    const key = `${tl.launch}|${ts}`;
+    if (cache.has(key)) return cache.get(key);
+    const ctx = triggerContext(tl, ts);
+    cache.set(key, ctx);
+    return ctx;
+  };
+}
+
+/**
+ * Fire a hypothesis over a cohort and collect its triggers.
+ *
+ * The filter, if any, is applied to the point-in-time context at the trigger —
+ * so an execution-cost or capacity gate is evaluated on state that existed when
+ * the decision would have been made, and remains a legitimate live filter.
+ */
+function collectTriggers(cohort, hypothesis, params, ctxOf) {
+  const triggers = [];
+  for (const tl of cohort) {
+    if (!hypothesis.eligible(tl)) continue;
+    const fire = hypothesis.trigger(tl, params);
+    if (fire === null || fire === undefined) continue;
+    const ctx = ctxOf(tl, fire.ts);
+    if (!ctx) continue;
+    if (hypothesis.filter && !hypothesis.filter(ctx, tl, params)) continue;
+    triggers.push({ tl, ts: fire.ts, minute: fire.minute, ctx });
+  }
+  return triggers;
+}
+
+/**
+ * Evaluate a set of triggers at every rung of the ladder.
+ *
+ * Returns one summary per size. The ladder is a *reporting* dimension: the
+ * verdict is read off the $100 benchmark column only. Nine sizes x five
+ * horizons x eight hypotheses is 360 cells, and picking the best one
+ * manufactures alpha out of nothing.
+ */
+function evaluateLadder(triggers, horizonSeconds, exitRule, { residualiseOnPrice = false } = {}) {
+  const bySize = [];
+
+  for (const size of SIZE_LADDER) {
+    let observations = [];
+    let censored = 0;
+    let unfilled = 0;
+    let exitBlocked = 0;
+    const fillReasons = new Map();
+
+    for (const t of triggers) {
+      const pos = simulatePosition(t.tl, t.ts, horizonSeconds, size, exitRule);
+      if (!pos.filled) {
+        if (pos.censored) censored += 1;
+        else if (pos.exitBlocked) exitBlocked += 1;
+        else unfilled += 1;
+        fillReasons.set(pos.fillReason, (fillReasons.get(pos.fillReason) || 0) + 1);
+        continue;
+      }
+      observations.push({
+        token: t.tl.launch,
+        value: pos.netReturn,
+        priceReturnSameWindow: t.ctx.priceReturnSameWindow,
+        grossReturn: pos.grossReturn,
+        exitReason: pos.exitReason,
+        exitCapacityUsd: pos.exitCapacityUsd,
+        entryCapacityUsd: t.ctx.sizeMax,
+      });
+    }
+
+    const raw = observations;
+    if (residualiseOnPrice) observations = residualise(observations);
+
+    /**
+     * Attempted = filled + unfillable, but NOT censored. A censored position is
+     * one we declined to score, not one that failed to fill; folding it into the
+     * denominator would make a fill-rate gate fire on sync progress.
+     */
+    const attempted = observations.length + unfilled + exitBlocked;
+    const fillRate = attempted > 0 ? observations.length / attempted : 0;
+
+    bySize.push({
+      size,
+      summary: summarize(observations),
+      rawSummary: residualiseOnPrice ? summarize(raw) : null,
+      fillRate,
+      censored,
+      unfilled,
+      exitBlocked,
+      fillReasons: [...fillReasons.entries()].sort((a, b) => b[1] - a[1]),
+      /** SPEC II.4: how often the exit was thinner than the entry. */
+      exitTighterPct:
+        raw.length > 0
+          ? raw.filter((o) => o.exitCapacityUsd < o.entryCapacityUsd).length / raw.length
+          : NaN,
+      exitReasons: tally(raw.map((o) => o.exitReason)),
+    });
+  }
+
+  return bySize;
+}
+
+function tally(xs) {
+  const m = new Map();
+  for (const x of xs) m.set(x, (m.get(x) || 0) + 1);
+  return [...m.entries()].sort((a, b) => b[1] - a[1]);
+}
+
+/**
+ * The timing control: same cohort, entered unconditionally at the signal's own
+ * median trigger age.
+ *
+ * Signal and control then differ in *when they were told to buy* and nothing
+ * else. Comparing against entry-at-minute-zero instead would let launch-minute
+ * drift do the work and flatter any rule that happens to fire late.
+ */
+function timingControl(cohort, hypothesis, triggers, horizonSeconds, exitRule, ctxOf) {
+  const ages = triggers
+    .map((t) => t.ts - t.tl.firstSwapAt)
+    .filter((a) => Number.isFinite(a));
+  const medianAge = ages.length ? median(ages) : 300;
+
+  const control = [];
+  for (const tl of cohort) {
+    if (!hypothesis.eligible(tl)) continue;
+    if (!tl.firstSwapAt) continue;
+    const ts = tl.firstSwapAt + medianAge;
+    const ctx = ctxOf(tl, ts);
+    if (!ctx) continue;
+    control.push({ tl, ts, minute: medianAge / 60, ctx });
+  }
+  return { triggers: control, medianAge };
+}
+
+// --- the run ---------------------------------------------------------------
+
+/**
+ * Evaluate one hypothesis over one cohort at one horizon.
+ *
+ * Produces the signal, both controls, and the ladder for each — everything
+ * SPEC IX.2 asks a per-hypothesis report to contain.
+ */
+function evaluateCohort(cohort, hypothesis, horizon, params, exitRule, ctxOf, momentumTriggersOf) {
+  const triggers = collectTriggers(cohort, hypothesis, params, ctxOf);
+  const opts = { residualiseOnPrice: !!hypothesis.residualise };
+
+  const signal = evaluateLadder(triggers, horizon.seconds, exitRule, opts);
+
+  const timing = timingControl(cohort, hypothesis, triggers, horizon.seconds, exitRule, ctxOf);
+  const timingLadder = evaluateLadder(timing.triggers, horizon.seconds, exitRule);
+
+  const momentumLadder = evaluateLadder(momentumTriggersOf(cohort), horizon.seconds, exitRule);
+
+  const at = (ladder) => ladder.find((r) => r.size === BENCHMARK_SIZE_USD) || ladder[0];
+  const bench = at(signal);
+  const benchTiming = at(timingLadder);
+  const benchMomentum = at(momentumLadder);
+
+  const v = verdict({
+    signal: bench.summary,
+    timingControl: benchTiming.summary,
+    momentumControl: benchMomentum.summary,
+    fillRate: bench.fillRate,
+  });
+
+  return {
+    horizon: horizon.label,
+    triggered: triggers.length,
+    medianTriggerAgeS: triggers.length ? median(triggers.map((t) => t.ts - t.tl.firstSwapAt)) : NaN,
+    ladder: signal,
+    benchmark: bench,
+    timingControl: benchTiming,
+    momentumControl: benchMomentum,
+    medianTimingAgeS: timing.medianAge,
+    pValue: medianPValue(
+      // p-values are computed on the benchmark rung only; one per hypothesis is
+      // what the FDR correction is budgeted for.
+      triggers.length
+        ? evaluateLadderObservations(triggers, horizon.seconds, exitRule, BENCHMARK_SIZE_USD)
+        : []
+    ),
+    ...v,
+  };
+}
+
+/** Observations at one rung, for the p-value. Kept separate to avoid re-running the ladder. */
+function evaluateLadderObservations(triggers, horizonSeconds, exitRule, size) {
+  const obs = [];
+  for (const t of triggers) {
+    const pos = simulatePosition(t.tl, t.ts, horizonSeconds, size, exitRule);
+    if (pos.filled) obs.push({ token: t.tl.launch, value: pos.netReturn });
+  }
+  return obs;
+}
+
+/**
+ * Run one hypothesis end to end.
+ *
+ * The fit/freeze discipline lives here and nowhere else: thresholds are derived
+ * from **train only**, then the identical parameter object is handed to the
+ * holdout evaluation. There is no code path by which a holdout number can
+ * influence a threshold.
+ */
+export function runHypothesis(hypothesis, timelines, { exitRuleId = "hold" } = {}) {
+  const ctxOf = makeContextCache();
+  const exitRule = EXIT_BY_ID[exitRuleId] || EXIT_RULES.horizon;
+
+  // The momentum control is the same rule for everyone, so its triggers are
+  // computed once per cohort and shared.
+  const momentumCache = new Map();
+  const momentumTriggersOf = (cohort) => {
+    if (momentumCache.has(cohort)) return momentumCache.get(cohort);
+    const t = collectTriggers(cohort, C2, null, ctxOf);
+    momentumCache.set(cohort, t);
+    return t;
+  };
+
+  const out = {
+    id: hypothesis.id,
+    tier: hypothesis.tier,
+    title: hypothesis.title,
+    rationale: hypothesis.rationale,
+    falsifier: hypothesis.falsifier,
+    residualised: !!hypothesis.residualise,
+    exitRuleId,
+    results: [],
+  };
+
   for (const horizon of HORIZONS) {
+    /**
+     * Cohort per horizon, not per run.
+     *
+     * A rule tested at 24h must be tested on launches whose 24 hours actually
+     * exist in the tape. `MAX_TRIGGER_AGE_S` of slack covers the latest a rule
+     * is allowed to fire, so every hypothesis is judged on the same population
+     * at a given horizon and cross-hypothesis comparison stays meaningful.
+     */
+    const split = timeSplit(timelines, TRAIN_FRACTION, {
+      minForwardS: horizon.seconds + MAX_TRIGGER_AGE_S,
+    });
+
+    // Refit for each horizon's cohort — on TRAIN only, then frozen. There is no
+    // code path by which a holdout number can reach a threshold.
+    const params = hypothesis.fit
+      ? hypothesis.fit(split.train, (tl, ageS = 300) => ctxOf(tl, tl.firstSwapAt + ageS))
+      : null;
+
     out.results.push({
       horizon: horizon.label,
-      train: evaluate(split.train, hypothesis, horizon, costs),
-      holdout: evaluate(split.holdout, hypothesis, horizon, costs),
+      params,
+      cohort: {
+        train: split.train.length,
+        holdout: split.holdout.length,
+        censoredOut: split.censoredOut,
+      },
+      train: evaluateCohort(split.train, hypothesis, horizon, params, exitRule, ctxOf, momentumTriggersOf),
+      holdout: evaluateCohort(split.holdout, hypothesis, horizon, params, exitRule, ctxOf, momentumTriggersOf),
     });
   }
   return out;
 }
 
-export { summarize, bootstrapCI, median, mean, MIN_SAMPLES };
+/**
+ * A2 — exit-rule sweep.
+ *
+ * Entry is held fixed (unconditional, at a standard age) and only the exit
+ * varies, so the comparison isolates the exit. Every traded launch contributes,
+ * which makes this the largest effective sample in the project.
+ */
+export function runExitSweep(timelines, { horizon = HORIZONS.find((h) => h.label === "1h"), entryAgeS = 300 } = {}) {
+  const ctxOf = makeContextCache();
+  const split = timeSplit(timelines, TRAIN_FRACTION, {
+    minForwardS: horizon.seconds + MAX_TRIGGER_AGE_S,
+  });
+  const entry = {
+    id: "A2-entry",
+    tier: "A",
+    eligible: (tl) => tl.firstSwapAt > 0 && tl.swaps.length > 0,
+    trigger: (tl) => ({ minute: entryAgeS / 60, ts: tl.firstSwapAt + entryAgeS }),
+  };
+
+  const rows = [];
+  for (const [id, rule] of Object.entries(EXIT_BY_ID)) {
+    const row = { exitRuleId: id, cohorts: {} };
+    for (const name of ["train", "holdout"]) {
+      const triggers = collectTriggers(split[name], entry, null, ctxOf);
+      const ladder = evaluateLadder(triggers, horizon.seconds, rule);
+      row.cohorts[name] = ladder.find((r) => r.size === BENCHMARK_SIZE_USD) || ladder[0];
+      row.cohorts[`${name}Ladder`] = ladder;
+    }
+    rows.push(row);
+  }
+  return {
+    horizon: horizon.label,
+    entryAgeS,
+    rows,
+    cohort: { train: split.train.length, holdout: split.holdout.length, censoredOut: split.censoredOut },
+  };
+}
+
+export {
+  SIZE_LADDER,
+  BENCHMARK_SIZE_USD,
+  HORIZONS,
+  GAS_ROUND_TRIP_USD,
+  MIN_SAMPLES,
+  MIN_DISTINCT_TOKENS,
+  median,
+};

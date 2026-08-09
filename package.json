@@ -41,7 +41,14 @@
     "test": "npm --prefix indexers/envio run test",
     "build": "npm run subgraph:build && npm run dashboard:build",
     "verify": "node tools/verify.mjs && npm run test",
-    "vercel-build": "node tools/vercel-build.mjs"
+    "vercel-build": "node tools/vercel-build.mjs",
+    "paper": "node tools/papertrade.mjs run",
+    "paper:tick": "node tools/papertrade.mjs tick",
+    "paper:report": "node tools/papertrade.mjs report",
+    "paper:replay": "node tools/papertrade.mjs replay",
+    "liquidity:backfill": "node tools/liquidity.mjs backfill",
+    "research:validate": "node tools/research.mjs validate",
+    "research:truth": "node tools/research.mjs truth"
   },
   "engines": {
     "node": ">=22"
