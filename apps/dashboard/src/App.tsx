@@ -607,7 +607,7 @@ export default function App() {
 
       // Derived analytics live in Postgres views, not the indexer, so they are
       // fetched separately and are allowed to fail without taking the page
-      // down — on Goldsky they legitimately do not exist.
+      // down — some operations legitimately have no rows yet.
       try {
         const [tw, wl] = await Promise.all([
           gql<{ windows: TokenWindow[]; unavailable?: boolean }>(TOKEN_WINDOWS, {
@@ -1061,7 +1061,7 @@ export default function App() {
         <main className="main">
       {proxyOk === false && (
         <div className="error">
-          Server proxy is not configured. Set <code>GOLDSKY_API_TOKEN</code> in
+          Server proxy is not configured. Set <code>ENVIO_ENDPOINT</code> in
           Vercel env (or <code>dashboard/.env.local</code> for local dev) and
           redeploy. The token must never be pasted into the browser.
         </div>

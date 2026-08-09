@@ -67,7 +67,7 @@ export type ProxyHealth = {
   ok: boolean;
   endpointConfigured: boolean;
   /** Which indexer is serving: set by INDEXER_PROVIDER on the server. */
-  provider?: "goldsky" | "envio";
+  provider?: "envio";
   error?: string;
   /**
    * ws:// or wss:// endpoint for live subscriptions, or "" when the server did

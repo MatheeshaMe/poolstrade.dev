@@ -2,7 +2,7 @@
  * Operation NAMES, not GraphQL text.
  *
  * The query text lives server-side in `api/_lib/operations.ts`, one version per
- * indexer, because Goldsky (The Graph dialect) and Envio (Hasura dialect) are
+ * indexer, because the server owns the query dialect and the client is
  * not interchangeable — `launches(first:, orderBy:)` vs `Launch(limit:,
  * order_by:{})`. Whichever indexer `INDEXER_PROVIDER` selects, the proxy runs
  * the right text and normalises the response into one shape, so nothing in the
@@ -26,7 +26,7 @@ export const ALPHA_BUNDLE = "AlphaBundle";
 
 // Backed by the materialized views in tools/sql/analytics.sql. Envio-only —
 // the proxy returns `{ unavailable: true }` for these when the provider is
-// Goldsky, which the UI renders as a notice instead of an error.
+// the indexer, which the UI renders as a notice instead of an error.
 export const TOKEN_WINDOWS = "TokenWindows";
 export const WALLET_LEADERBOARD = "WalletLeaderboard";
 export const WALLET_DETAIL = "WalletDetail";

@@ -3,7 +3,7 @@ import { handleGraphqlProxy } from "./_lib/graphql-proxy.js";
 
 /**
  * Node serverless function (not Edge) — most reliable with Vite on Vercel.
- * Browser calls POST /api/graphql; token stays in GOLDSKY_API_TOKEN.
+ * Browser calls POST /api/graphql; token stays in ENVIO_ADMIN_SECRET.
  */
 export default async function handler(
   req: VercelRequest,

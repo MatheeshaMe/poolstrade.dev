@@ -23,7 +23,6 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const SUBGRAPH = join(ROOT, "indexers/goldsky");
 const ENVIO = join(ROOT, "indexers/envio");
 
 let failures = 0;
@@ -102,9 +101,6 @@ const required = [
   "api/_lib/graphql-proxy.ts",
   "apps/dashboard/package.json",
   "apps/dashboard/vite.config.ts",
-  "indexers/goldsky/subgraph.yaml",
-  "indexers/goldsky/schema.graphql",
-  "indexers/goldsky/package.json",
   "indexers/envio/config.yaml",
   "indexers/envio/schema.graphql",
   "indexers/envio/src/handlers/index.ts",
@@ -165,73 +161,7 @@ if (existsSync(join(ENVIO, "src/handlers")) && !existsSync(join(ENVIO, "src/hand
 }
 
 // ---------------------------------------------------------------------------
-section("3. Config parity between the two indexers");
-
-const manifest = read(join(SUBGRAPH, "subgraph.yaml"));
-const envioConfig = read(join(ENVIO, "config.yaml"));
-
-const sgNetwork = manifest.match(/network:\s*(\S+)/)?.[1];
-const envioChain = envioConfig.match(/-\s*id:\s*(\d+)/)?.[1];
-if (sgNetwork === "robinhood-mainnet" && envioChain === "4663") {
-  ok(`same chain (${sgNetwork} / id ${envioChain})`);
-} else {
-  fail(`chain mismatch: subgraph=${sgNetwork} envio=${envioChain}`);
-}
-
-const sgStarts = [...manifest.matchAll(/startBlock:\s*(\d+)/g)].map((m) => m[1]);
-const envioStart = envioConfig.match(/start_block:\s*(\d+)/)?.[1];
-const uniqueStarts = [...new Set(sgStarts)];
-if (uniqueStarts.length === 1 && uniqueStarts[0] === envioStart) {
-  ok(`same start block (${envioStart})`);
-} else {
-  fail(`start block mismatch: subgraph=${uniqueStarts.join("/")} envio=${envioStart}`);
-}
-
-// Pinned singleton addresses must agree, case-insensitively.
-const addrsIn = (text) =>
-  new Set(
-    [...text.matchAll(/0x[0-9a-fA-F]{40}/g)].map((m) => m[0].toLowerCase())
-  );
-const sgAddrs = addrsIn(manifest);
-const envioAddrs = addrsIn(envioConfig);
-for (const [name, addr] of [
-  ["LiquidityLauncher", "0x00004c4ccc709ef590f7c81102c0689f0263d4e9"],
-  ["PoolManager", "0x8366a39cc670b4001a1121b8f6a443a643e40951"],
-]) {
-  if (sgAddrs.has(addr) && envioAddrs.has(addr)) ok(`${name} pinned in both`);
-  else
-    fail(
-      `${name} ${addr}: subgraph=${sgAddrs.has(addr)} envio=${envioAddrs.has(addr)}`
-    );
-}
-
-// Event *names* must match. Signatures are written differently (the subgraph
-// omits parameter names, envio requires them), so compare the name plus arity.
-const sgEvents = new Set(
-  [...manifest.matchAll(/- event:\s*([A-Za-z0-9_]+)\(([^)]*(?:\([^)]*\))?[^)]*)\)/g)].map(
-    (m) => m[1]
-  )
-);
-const envioEvents = new Set(
-  [...envioConfig.matchAll(/- event:\s*"([A-Za-z0-9_]+)\(/g)].map((m) => m[1])
-);
-// The subgraph names the factory event TokenCreated; envio renames it to
-// FactoryTokenCreated because it shares a name with the launcher's event.
-envioEvents.delete("FactoryTokenCreated");
-envioEvents.add("TokenCreated");
-
-const onlySg = [...sgEvents].filter((e) => !envioEvents.has(e));
-const onlyEnvio = [...envioEvents].filter((e) => !sgEvents.has(e));
-if (onlySg.length === 0 && onlyEnvio.length === 0) {
-  ok(`same ${sgEvents.size} event types indexed`);
-} else {
-  fail(
-    `event drift — only subgraph: [${onlySg}] only envio: [${onlyEnvio}]`
-  );
-}
-
-// ---------------------------------------------------------------------------
-section("3b. Event topic0 parity (the check that catches a wrong signature)");
+section("3. Event topic0 correctness (the check that catches a wrong signature)");
 
 // Comparing event NAMES is not enough. `Migrated` was declared as
 // `(address,bytes32,uint160,bytes)` in both indexers while the chain emits
@@ -298,17 +228,9 @@ section("3b. Event topic0 parity (the check that catches a wrong signature)");
     }
   };
 
-  // subgraph: `- event: Name(types)` optionally followed by `topic0: "0x..."`
-  const sgTopics = new Map();
-  const sgRe = /- event:\s*([A-Za-z0-9_]+\([^\n]*\))\s*\n(?:\s*#[^\n]*\n)*(?:\s*topic0:\s*"(0x[0-9a-fA-F]{64})")?/g;
-  let mm;
-  while ((mm = sgRe.exec(manifest))) {
-    const sig = canon(mm[1]);
-    const name = sig.slice(0, sig.indexOf("("));
-    sgTopics.set(name, mm[2] ? mm[2].toLowerCase() : keccak(sig));
-  }
-
+  const envioConfig = read(join(ENVIO, "config.yaml"));
   const enTopics = new Map();
+  let mm;
   const enRe = /- event:\s*"([^"]+)"/g;
   while ((mm = enRe.exec(envioConfig))) {
     const sig = canon(mm[1]);
@@ -320,90 +242,26 @@ section("3b. Event topic0 parity (the check that catches a wrong signature)");
     enTopics.set(name, keccak(sig));
   }
 
-  let drift = 0;
-  for (const [name, t] of sgTopics) {
-    const e = enTopics.get(name);
-    if (!e || !t) continue;
-    if (e !== t) {
-      fail(`${name}: subgraph topic0 ${t} != envio topic0 ${e}`);
-      drift++;
-    }
-  }
-  if (drift === 0) ok(`effective topic0 agrees for ${sgTopics.size} events`);
+  const resolved = [...enTopics.values()].filter(Boolean).length;
+  if (resolved === enTopics.size) ok(`all ${enTopics.size} event signatures hash cleanly`);
+  else fail(`${enTopics.size - resolved} event signature(s) failed to hash`);
 
-  // Anchor the one we know: Migrated MUST resolve to the on-chain topic0.
+  /**
+   * Anchor against a topic0 read off the chain itself. A signature can be
+   * syntactically valid, hash fine, and still be wrong — this is the only check
+   * that catches a mistyped parameter type, which otherwise shows up as an
+   * event that silently never fires.
+   */
   const MIGRATED_ONCHAIN =
     "0xbcc36534419debbbf0f25857d1fef3e4bbce9527091c805e9a7da93dbfd828f4";
-  const sgMig = sgTopics.get("Migrated");
-  if (sgMig === MIGRATED_ONCHAIN) ok("Migrated resolves to the on-chain topic0");
-  else fail(`Migrated topic0 is ${sgMig}, chain emits ${MIGRATED_ONCHAIN}`);
-}
-
-// ---------------------------------------------------------------------------
-section("4. Schema parity");
-
-/** entity -> Set(field names), ignoring directives and comments. */
-function parseEntities(src) {
-  const out = new Map();
-  const typeRe = /(?:^|\n)type\s+(\w+)[^{]*\{([^}]*)\}/g;
-  let m;
-  while ((m = typeRe.exec(src))) {
-    const fields = new Set();
-    for (const line of m[2].split("\n")) {
-      const t = line.trim();
-      if (!t || t.startsWith("#") || t.startsWith('"')) continue;
-      const f = t.match(/^(\w+)\s*:/);
-      if (f) fields.add(f[1]);
-    }
-    out.set(m[1], fields);
-  }
-  return out;
-}
-
-const sgSchema = parseEntities(read(join(SUBGRAPH, "schema.graphql")));
-const enSchema = parseEntities(read(join(ENVIO, "schema.graphql")));
-
-// `Global` is a reserved type name in envio; the entity is GlobalStats there.
-if (enSchema.has("GlobalStats")) {
-  enSchema.set("Global", enSchema.get("GlobalStats"));
-  enSchema.delete("GlobalStats");
-}
-
-const sgNames = [...sgSchema.keys()].sort();
-const enNames = [...enSchema.keys()].sort();
-const missingEntities = sgNames.filter((n) => !enSchema.has(n));
-const extraEntities = enNames.filter((n) => !sgSchema.has(n));
-if (missingEntities.length === 0 && extraEntities.length === 0) {
-  ok(`same ${sgNames.length} entities`);
-} else {
-  fail(
-    `entity drift — missing in envio: [${missingEntities}] extra: [${extraEntities}]`
-  );
-}
-
-const fieldDrift = [];
-for (const name of sgNames) {
-  const a = sgSchema.get(name);
-  const b = enSchema.get(name);
-  if (!b) continue;
-  const onlyA = [...a].filter((f) => !b.has(f));
-  const onlyB = [...b].filter((f) => !a.has(f));
-  if (onlyA.length || onlyB.length) {
-    fieldDrift.push(`${name}: subgraph-only=[${onlyA}] envio-only=[${onlyB}]`);
-  }
-}
-if (fieldDrift.length === 0) ok("every shared entity has identical field names");
-else {
-  fail(`${fieldDrift.length} entities have field drift`);
-  for (const d of fieldDrift.slice(0, 10)) console.log(`        ${d}`);
+  const enMig = enTopics.get("Migrated");
+  if (enMig === MIGRATED_ONCHAIN) ok("Migrated resolves to the on-chain topic0");
+  else fail(`Migrated topic0 is ${enMig}, chain emits ${MIGRATED_ONCHAIN}`);
 }
 
 // ---------------------------------------------------------------------------
 section("5. Liveness");
 
-const GOLDSKY =
-  process.env.GOLDSKY_URL ||
-  "https://api.goldsky.com/api/public/project_cmkhx22ya8s0i01uv11ud2p56/subgraphs/uniswap-launchpad-rh/live/gn";
 const ENVIO_URL = process.env.ENVIO_URL || "http://localhost:8080/v1/graphql";
 
 async function gql(url, query, timeoutMs = 15000) {
@@ -425,10 +283,6 @@ async function gql(url, query, timeoutMs = 15000) {
   }
 }
 
-const gData = await gql(GOLDSKY, "{ _meta { block { number } hasIndexingErrors } }");
-if (!gData) skip("goldsky endpoint unreachable");
-else if (gData._meta.hasIndexingErrors) fail("goldsky reports hasIndexingErrors");
-else ok(`goldsky healthy at block ${gData._meta.block.number.toLocaleString()}`);
 
 const eData = await gql(
   ENVIO_URL,
