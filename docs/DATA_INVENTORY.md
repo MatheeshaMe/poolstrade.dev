@@ -115,10 +115,20 @@ the correct schema is strictly cheaper than indexing twice.
 
 | | |
 |---|---|
-| File | `snapshots/public-<UTC>-b31829077-pre-refactor.dump` |
+| File | `snapshots/public-2026-08-09T10-59-06-b31829077-pre-refactor.dump` |
+| Size | **1.8 GB** |
 | Contents | `public` schema only, `pg_dump -Fc -Z 3` |
 | Ceiling block | 31,829,077 |
 | Restore | `pg_restore -U postgres -d envio-dev -n public <file>` |
+
+**Verified**, not merely written: `pg_restore --list` reads the archive TOC
+cleanly and reports **48 `TABLE DATA` entries**, including `paper_decision`,
+`paper_position`, `liquidity_event`, `native_transfer`, `Swap`, and `Launch`.
+A dump that exists but cannot be listed is not a backup.
+
+⚠️ The venue schemas were **not** backed up — by decision, they are being
+discarded and reindexed (§3). If that decision is reversed, it must be reversed
+*before* Phase 3 drops them.
 
 ### Pre-existing snapshots retained
 
