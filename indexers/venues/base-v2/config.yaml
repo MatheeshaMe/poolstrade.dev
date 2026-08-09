@@ -22,7 +22,7 @@ contracts:
 
 chains:
   - id: 8453
-    start_block: 6601915
+    start_block: 10000000
     contracts:
       - name: UniswapV2Factory
         address:

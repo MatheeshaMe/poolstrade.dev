@@ -124,7 +124,14 @@ export const VENUES = {
     factory: "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6",
     schema: "base_v2",
     indexerPort: 9903,
-    startBlock: 6_601_915,
+    /**
+     * Verified against the chain, not assumed: the first PairCreated from this
+     * factory is at block 10,526,493, and a probe from 10,000,000 confirms
+     * nothing between. The original 6,601,915 was ~4M blocks of empty scanning
+     * before the venue produced a single row, which reads exactly like a broken
+     * indexer.
+     */
+    startBlock: 10_000_000,
     creatorRole: "pair-deployer",
     /**
      * Constant-product, NOT concentrated liquidity. The v4 fill simulator does
