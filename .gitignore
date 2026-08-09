@@ -6,14 +6,20 @@ node_modules/
 .env.*
 !.env.example
 
-# Goldsky subgraph build output
-indexers/goldsky/build/
-indexers/goldsky/generated/
-
 # Envio generated code and local state
 indexers/envio/generated/
 indexers/envio/.envio/
 indexers/envio/db_data/
+
+# Generated venue indexers (tools/venue.mjs). The sources are generated from
+# indexers/venues/venues.config.mjs, and the .env files carry the shared
+# HyperSync token, so none of it belongs in git.
+indexers/venues/*/generated/
+indexers/venues/*/.envio/
+indexers/venues/*/node_modules/
+indexers/venues/*/.env
+indexers/venues/*/package-lock.json
+indexers/venues/*/envio-env.d.ts
 
 # Dashboard build output
 apps/dashboard/dist/

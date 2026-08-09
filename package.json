@@ -41,7 +41,11 @@
     "paper:replay": "node tools/papertrade.mjs replay",
     "liquidity:backfill": "node tools/liquidity.mjs backfill",
     "research:validate": "node tools/research.mjs validate",
-    "research:truth": "node tools/research.mjs truth"
+    "research:truth": "node tools/research.mjs truth",
+    "venue:list": "node tools/venue.mjs list",
+    "venue:status": "node tools/venue.mjs status",
+    "venue:generate": "node tools/venue.mjs generate --all",
+    "venue:start": "node tools/venue.mjs start"
   },
   "engines": {
     "node": ">=22"
