@@ -46,7 +46,9 @@
     "venue:status": "node tools/venue.mjs status",
     "venue:generate": "node tools/venue.mjs generate --all",
     "venue:start": "node tools/venue.mjs start",
-    "venue:start:all": "node tools/venue.mjs start --all"
+    "venue:start:all": "nohup node tools/venue.mjs start --all > /tmp/venues.log 2>&1 & echo \"supervisor started; tail -f /tmp/venues.log\"",
+    "venue:log": "tail -20 /tmp/venues.log",
+    "venue:stop": "pkill -f 'venue.mjs start' ; pkill -f 'envio start' ; echo stopped"
   },
   "engines": {
     "node": ">=22"

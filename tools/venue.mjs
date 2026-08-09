@@ -6,7 +6,14 @@
  *   node tools/venue.mjs generate <venue>     # materialise its Envio project
  *   node tools/venue.mjs generate --all
  *   node tools/venue.mjs start <venue>        # index into its own schema
+ *   node tools/venue.mjs start --all          # every venue, one supervisor
  *   node tools/venue.mjs status               # rows + head block per venue
+ *
+ * The supervisor's children die with it, and it dies with the terminal that
+ * launched it — a session ending takes every venue down mid-sync. Checkpoints
+ * survive so nothing is lost, but progress stops silently. `npm run
+ * venue:start:all` therefore launches it under nohup; use `npm run venue:log`
+ * to watch and `npm run venue:stop` to end it.
  *
  * ---------------------------------------------------------------------------
  * The one rule this file exists to enforce: nothing here can damage the
