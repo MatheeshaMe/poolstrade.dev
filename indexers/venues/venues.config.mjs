@@ -68,6 +68,30 @@ export const VENUES = {
     note: "Uniswap Launchpad on Robinhood Chain. The primary prospective test.",
   },
 
+  /**
+   * Same chain and same AMM as the launchpad, but every pool rather than only
+   * launchpad ones. This is the tightest possible control: if creator
+   * reputation holds on rh-launchpad and dies on rh-v4, the effect is about the
+   * launchpad mechanism, not about Robinhood Chain.
+   */
+  "rh-v4": {
+    managed: true,
+    chainId: 4663,
+    kind: "univ4",
+    schema: "rh_v4",
+    indexerPort: 9904,
+    poolManager: "0x8366a39CC670B4001A1121B8F6A443A643e40951",
+    startBlock: 4_727_385,
+    creatorRole: "pool-initializer",
+    /**
+     * Envio 3.2.1 does not carry chain 4663 in its built-in endpoint table even
+     * though HyperSync serves it, so the URL has to be explicit or startup
+     * fails with "Failed to automatically find HyperSync endpoint".
+     */
+    hypersyncUrl: "https://4663.hypersync.xyz",
+    note: "All v4 pools on Robinhood Chain, launchpad or not. The control for rh-launchpad.",
+  },
+
   "base-v4": {
     managed: true,
     chainId: 8453,

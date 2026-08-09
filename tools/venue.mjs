@@ -138,7 +138,13 @@ contracts:
 ${fam.events.map((e) => `      - ${e}`).join("\n")}${dynamic}
 
 chains:
-  - id: ${v.chainId}
+  - id: ${v.chainId}${
+    v.hypersyncUrl
+      ? `
+    hypersync_config:
+      url: ${v.hypersyncUrl}`
+      : ""
+  }
     start_block: ${v.startBlock}
     contracts:
       - name: ${fam.contract}
@@ -430,22 +436,121 @@ function cmdStatus() {
   console.log("");
 }
 
-function cmdStart(name) {
+/** Head block and row counts for one venue, straight from its schema. */
+function venueProgress(v) {
+  const out = psql(
+    `SELECT (SELECT count(*) FROM ${v.schema}."Pool"),
+            (SELECT count(*) FROM ${v.schema}."Swap"),
+            (SELECT coalesce(max(latest_processed_block),0) FROM ${v.schema}.chain_metadata),
+            (SELECT coalesce(max(block_height),0) FROM ${v.schema}.chain_metadata);`,
+  );
+  if (!out) return null;
+  const [pools, swaps, at, head] = out.split("|").map(Number);
+  return { pools, swaps, at, head };
+}
+
+/**
+ * Launch one venue.
+ *
+ * The TUI is off in the generated env — with several indexers running at once
+ * their terminal UIs fight over the same screen. Progress is polled from
+ * Postgres instead, which also works when the process is backgrounded and is
+ * the only view that is true for all venues at once.
+ */
+function startOne(name, { quiet = false } = {}) {
   const v = venue(name);
   if (!v.managed) {
     console.error(`${name} is the launchpad indexer — start it with: npm run envio:dev`);
-    process.exitCode = 1;
-    return;
+    return null;
   }
   const dir = join(VENUE_DIR, name);
   if (!existsSync(join(dir, "config.yaml"))) {
-    console.error(`${name} is not generated yet. Run: node tools/venue.mjs generate ${name}`);
+    console.error(`${name} is not generated. Run: node tools/venue.mjs generate ${name}`);
+    return null;
+  }
+  const child = spawn("npx", ["envio", "start"], {
+    cwd: dir,
+    stdio: quiet ? ["ignore", "ignore", "pipe"] : "inherit",
+  });
+  if (quiet && child.stderr) {
+    // Keep errors visible even when the happy path is silenced.
+    child.stderr.on("data", (d) => {
+      const t = String(d).trim();
+      if (t) console.error(`  [${name}] ${t.split("\n")[0].slice(0, 160)}`);
+    });
+  }
+  return child;
+}
+
+function cmdStart(name) {
+  const child = startOne(name);
+  if (!child) {
     process.exitCode = 1;
     return;
   }
+  const v = venue(name);
   console.log(`starting ${name} → schema "${v.schema}" (envio start; does not manage Docker)`);
-  const child = spawn("npx", ["envio", "start"], { cwd: dir, stdio: "inherit" });
   child.on("exit", (c) => (process.exitCode = c ?? 0));
+}
+
+/**
+ * Run every managed venue at once.
+ *
+ * They share one HyperSync token and one Postgres, so this is deliberately a
+ * supervisor rather than four terminals: one place that reports progress, and
+ * one Ctrl-C that stops all of them instead of leaving orphans holding ports.
+ */
+function cmdStartAll(only) {
+  const names = (only && only.length ? only : MANAGED).filter((n) => VENUES[n]?.managed);
+  const children = new Map();
+
+  /**
+   * Staggered, not simultaneous. `envio start` runs codegen first, and four of
+   * them racing over the same npx/node_modules state makes some exit code 1.
+   * A few seconds apart costs nothing on a multi-hour backfill.
+   */
+  let delay = 0;
+  for (const n of names) {
+    setTimeout(() => {
+      const c = startOne(n, { quiet: true });
+      if (c) {
+        children.set(n, c);
+        c.on("exit", (code) => {
+          if (code !== 0 && code !== null) console.error(`  [${n}] exited with code ${code}`);
+          children.delete(n);
+        });
+      }
+    }, delay);
+    delay += 8000;
+  }
+  console.log(`\nstarting ${names.length} venue(s): ${names.join(", ")} (staggered)`);
+  console.log("polling progress every 30s — ctrl-c stops all of them\n");
+
+  const tick = () => {
+    const stamp = new Date().toISOString().slice(11, 19);
+    const parts = [];
+    for (const n of names) {
+      const p = venueProgress(VENUES[n]);
+      if (!p) {
+        parts.push(`${n} —`);
+        continue;
+      }
+      const pct = p.head > 0 ? ((100 * p.at) / p.head).toFixed(1) : "0.0";
+      parts.push(`${n} ${pct}% ${p.swaps.toLocaleString()} swaps`);
+    }
+    console.log(`[${stamp}] ${parts.join("  ·  ")}`);
+  };
+  tick();
+  const timer = setInterval(tick, 30_000);
+
+  const shutdown = () => {
+    clearInterval(timer);
+    console.log("\nstopping all venues…");
+    for (const [, c] of children) c.kill("SIGTERM");
+    setTimeout(() => process.exit(0), 2000);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
 const argv = process.argv.slice(2);
@@ -461,10 +566,12 @@ try {
     for (const nm of names) generate(nm);
     console.log("");
   } else if (cmd === "start") {
-    if (!arg) throw new Error("usage: node tools/venue.mjs start <venue>");
-    cmdStart(arg);
+    if (arg === "--all" || !arg) cmdStartAll(argv.slice(2));
+    else cmdStart(arg);
   } else {
-    console.error(`unknown command: ${cmd}\nuse: list | status | generate [venue|--all] | start <venue>`);
+    console.error(
+      `unknown command: ${cmd}\nuse: list | status | generate [venue|--all] | start [venue|--all]`,
+    );
     process.exitCode = 1;
   }
 } catch (err) {

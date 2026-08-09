@@ -45,7 +45,8 @@
     "venue:list": "node tools/venue.mjs list",
     "venue:status": "node tools/venue.mjs status",
     "venue:generate": "node tools/venue.mjs generate --all",
-    "venue:start": "node tools/venue.mjs start"
+    "venue:start": "node tools/venue.mjs start",
+    "venue:start:all": "node tools/venue.mjs start --all"
   },
   "engines": {
     "node": ">=22"
