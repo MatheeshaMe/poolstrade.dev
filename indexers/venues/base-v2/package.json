@@ -1,0 +1,12 @@
+{
+  "name": "venue-base-v2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "codegen": "envio codegen",
+    "start": "envio start"
+  },
+  "dependencies": {
+    "envio": "3.2.1"
+  }
+}

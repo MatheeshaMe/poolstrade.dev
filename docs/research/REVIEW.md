@@ -225,7 +225,7 @@ mis-sized.
   auction (final `netBidUSD`, `uniqueBidders`, `activeBidders`) is a look-ahead
   if the trigger is meant to fire mid-auction. `Auction` entity fields are
   running totals at head — you must reconstruct them from the `Bid` log, which
-  `extract.mjs` does correctly. Keep it that way.
+  `extract.ts` does correctly. Keep it that way.
 - **Best measurement:** two *separate* hypotheses, currently conflated:
   - **C1 (pre-migration):** does auction demand shape predict *whether* the
     auction migrates at all? Non-directional, larger sample (140), and you can
@@ -245,10 +245,10 @@ mis-sized.
 
 - The harness's `priorRealizedPnl` fix is correct and well done. The look-ahead
   version of this is the single most common way to fake a crypto backtest and
-  `features.mjs` genuinely avoids it.
+  `features.ts` genuinely avoids it.
 - **But it still can't work here, for a structural reason neither note notices:**
   a wallet's realized PnL is only observable from swaps *in indexed launchpad
-  pools*. `features.mjs` correctly clamps sold units to bought units, which means
+  pools*. `features.ts` correctly clamps sold units to bought units, which means
   wallets funded by airdrop, auction settlement or transfer book **$0** profit.
   On a chain where the auction path dominates, that is most of the interesting
   wallets. So the "smart" label is measuring "wallet that round-tripped inside
@@ -353,14 +353,14 @@ These matter more than any new hypothesis, because they determine whether the
 current numbers mean anything.
 
 1. **Survivorship leak in the eligibility gate.**
-   `hypotheses.mjs:24` — `hasTape` requires `bins.length >= 3`. A launch that
+   `hypotheses.ts:24` — `hasTape` requires `bins.length >= 3`. A launch that
    traded for two minutes and died is excluded from *both* the signal set and the
    base rate. That is precisely the population `RESEARCH.md §3` promises to keep.
    Fix: eligibility should be `firstSwapAt > 0`, with short-lived launches
    flowing through as unfilled or as losses.
 
 2. **Fees are understated by 60–160%.**
-   `engine.mjs:70` uses `tl.poolFee` (static `Pool.fee`). Measured actual
+   `engine.ts:70` uses `tl.poolFee` (static `Pool.fee`). Measured actual
    `Swap.fee` on traded launches: static 10000 → paid 16306; static 3000 → paid
    7716. These are dynamic-fee hooks. Fix: take the fee from the fill swap.
 

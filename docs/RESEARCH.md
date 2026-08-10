@@ -14,12 +14,12 @@ two are the usual honest answers.
 npm run research:selftest   # validate the harness — no database needed
 npm run research:list       # what hypotheses exist
 npm run research            # run them all, train + holdout
-node tools/research.mjs run H3 H4 --json out.json
+node tools/research.ts run H3 H4 --json out.json
 ```
 
 Needs the Envio indexer running and synced (`npm run envio:dev`), or
 `DATABASE_URL` pointed at a host with the same schema. Connection handling is
-inherited from `tools/analytics.mjs`.
+inherited from `tools/analytics.ts`.
 
 ---
 
@@ -48,7 +48,7 @@ wallet profitability over **all** history — including the trade you are trying
 to predict. Condition on it and you're selecting wallets that were right about
 this token because they were right about this token.
 
-So `features.mjs` rebuilds realized PnL incrementally, in global chronological
+So `features.ts` rebuilds realized PnL incrementally, in global chronological
 order, and every swap carries `priorRealizedPnl` — the wallet's profit from
 trades that had already settled at that instant, and nothing after. Same
 weighted-average cost basis as `analytics.sql`, played forward instead of
@@ -167,7 +167,7 @@ describe moves already underway and both require a social feed.
 
 ### Adding your own
 
-`tools/research/hypotheses.mjs`. Implement `eligible(tl)` and `trigger(tl)`,
+`tools/research/hypotheses.ts`. Implement `eligible(tl)` and `trigger(tl)`,
 export it, add it to `ALL`. `trigger` must only read `bins[0..k]` when returning
 minute `k`.
 
@@ -197,7 +197,7 @@ no database:
    as $0 profit early. This is the check that catches a `wallet_pnl` join
    sneaking back in.
 
-`node tools/research.mjs run --synthetic` runs the full pipeline on those same
+`node tools/research.ts run --synthetic` runs the full pipeline on those same
 fixtures. Useful for exercising the plumbing; the verdicts are artifacts of the
 generator and mean nothing about the market.
 

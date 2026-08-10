@@ -7,10 +7,9 @@
   "scripts": {
     "codegen": "envio codegen",
     "dev": "envio dev",
-    "stop": "node scripts/stop.mjs",
+    "stop": "node scripts/stop.ts",
     "reset": "envio dev -r",
     "clean": "envio stop",
-    "crosscheck": "node scripts/crosscheck.mjs",
     "test": "tsx scripts/test-pricing.ts",
     "typecheck": "tsc --noEmit"
   },

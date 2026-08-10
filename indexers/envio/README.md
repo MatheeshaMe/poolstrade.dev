@@ -175,7 +175,7 @@ handler files.
 named `Global` collides with it, resolves to the empty interface, and every
 field access fails to compile with `Property 'totalLaunches' does not exist`.
 The entity here is `GlobalStats`; the subgraph's equivalent is `Global`, and
-`crosscheck.mjs` maps between the two.
+`crosscheck.ts` maps between the two.
 
 **3. `BigDecimal` multiplication is exact and unbounded.** This one actually
 stalled the indexer, and it is the sharpest difference between the two runtimes.
@@ -256,7 +256,7 @@ src/pricing.ts         sqrtPriceX96 math + tick math for initial liquidity
 src/effects.ts         token metadata via viem, batched through the Effect API
 src/entities.ts        get-or-create helpers, day/hour rollups, raw event log
 src/context.ts         structural type for the handler context
-scripts/crosscheck.mjs diff vs the Goldsky subgraph; non-zero exit on mismatch
+scripts/crosscheck.ts diff vs the Goldsky subgraph; non-zero exit on mismatch
 ```
 
 The design decisions — wildcard strategy matching, `creator` from `tx.from`,
