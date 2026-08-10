@@ -48,7 +48,7 @@ Anyone can deploy a token; anyone can open a pool for it; they need not be the
 same person, and the pool opener is frequently a router or an aggregator rather
 than the project.
 
-Each venue therefore declares a `creatorRole` in `venues.config.mjs`:
+Each venue therefore declares a `creatorRole` in `venues.config.ts`:
 
 | venue | creatorRole |
 | --- | --- |
@@ -183,7 +183,7 @@ and §1.1 predicts exactly that.
 ```bash
 npm run venue:list          # what exists, what is built
 npm run venue:generate      # materialise all managed venues
-node tools/venue.mjs start base-v4
+node tools/venue.ts start base-v4
 npm run venue:status        # rows and head block per venue
 ```
 

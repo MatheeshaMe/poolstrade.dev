@@ -4,7 +4,7 @@
 -- Everything here reads `"Swap"` and `"Token"`, which the indexer owns. Nothing
 -- here writes to an indexer table, so a re-sync never has to care about it —
 -- but a re-sync (`envio dev -r`) DOES drop the schema, which takes these views
--- with it. `tools/analytics.mjs apply` is idempotent and re-creates them; run
+-- with it. `tools/analytics.ts apply` is idempotent and re-creates them; run
 -- it after any reset.
 --
 -- Why views and not indexer entities: every input is already persisted on the

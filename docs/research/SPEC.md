@@ -280,25 +280,25 @@ every hypothesis afterwards is a query over that table.
    Envio Postgres  (already exists)
           │
           ▼
-   [1] EXTRACT      one SQL pass → per-launch tapes         tools/research/extract.mjs
+   [1] EXTRACT      one SQL pass → per-launch tapes         tools/research/extract.ts
           │
           ▼
-   [2] REPLAY       append-only state, event-ordered        replay.mjs        (new)
+   [2] REPLAY       append-only state, event-ordered        replay.ts        (new)
           │
           ▼
-   [3] FEATURES     pure fns of state; no future reads      features.mjs      (rewrite)
+   [3] FEATURES     pure fns of state; no future reads      features.ts      (rewrite)
           │
           ▼
-   [4] TRIGGERS     hypothesis eval → TRIGGER TABLE ★       hypotheses.mjs
+   [4] TRIGGERS     hypothesis eval → TRIGGER TABLE ★       hypotheses.ts
           │
           ▼
-   [5] FILLS        v4 tick math × 9-rung size ladder ★     fills.mjs         (new)
+   [5] FILLS        v4 tick math × 9-rung size ladder ★     fills.ts         (new)
           │
           ▼
-   [6] OUTCOMES     forward join, exit rules, capacity      outcomes.mjs      (new)
+   [6] OUTCOMES     forward join, exit rules, capacity      outcomes.ts      (new)
           │
           ▼
-   [7] STATS        token-block bootstrap, controls         stats.mjs         (new)
+   [7] STATS        token-block bootstrap, controls         stats.ts         (new)
           │
           ▼
    reports/  +  trigger_table.parquet
@@ -350,7 +350,7 @@ empirical gas distributions. All were in the original notes. All are cut.
 | tx receipts / gas | empirical gas model | **DO NOT ADD.** Gas is 1–2 bps of a 736 bps cost. Use the constant `$0.02`. |
 | mempool / sequencer timestamps | sub-second research | **DO NOT ADD.** Out of scope. |
 | off-chain social/attention | the "attention" hypotheses in the old notes | **DO NOT ADD.** Not testable here; do not invent a proxy. |
-| `NativeTransfer` (table exists, **0 rows**) | wallet-funding graph, fresh-wallet detection | populate via `tools/funding.mjs` **only if** H-12/H-15 show promise. |
+| `NativeTransfer` (table exists, **0 rows**) | wallet-funding graph, fresh-wallet detection | populate via `tools/funding.ts` **only if** H-12/H-15 show promise. |
 
 ## IV.3 Sync prerequisite
 
@@ -480,7 +480,7 @@ running `net_bid_usd`, `unique_bidders`, `bidder_arrival_rate`,
 
 - Rebuild `Auction`, `Creator`, and any wallet label **incrementally in
   `(block, logIndex)` order**. The existing `annotateSmartMoney` in
-  `features.mjs` is the correct pattern — copy it.
+  `features.ts` is the correct pattern — copy it.
 - Never read an at-head aggregate (`Auction.netBidUSD`, `Creator.launchCount`,
   `Token.athPriceUSD`) into a feature. Those are future values.
 - Bin resolution: **10s, 30s, 60s only.**
@@ -805,9 +805,9 @@ Re-run every measurement in Part I against the current DB; write results to
 **Accept:** the document exists and states its sync block.
 
 ### M1 — Fix the existing harness *(1–2 days)*
-- Remove the `bins.length ≥ 3` survivorship gate (`hypotheses.mjs:24`).
-- Take fees from the fill swap's `Swap.fee`, not `Pool.fee` (`engine.mjs:70`).
-- Token-level block bootstrap replacing trade-level (`engine.mjs`).
+- Remove the `bins.length ≥ 3` survivorship gate (`hypotheses.ts:24`).
+- Take fees from the fill swap's `Swap.fee`, not `Pool.fee` (`engine.ts:70`).
+- Token-level block bootstrap replacing trade-level (`engine.ts`).
 - Add `MIN_DISTINCT_TOKENS = 15`.
 - Median-based verdict; winsorised mean alongside.
 **Accept:** self-test still passes; NULL control still inconclusive; the

@@ -5,7 +5,7 @@
 **Tape ends:** 2026-08-03T17:02:19.000Z  
 **Generated:** 2026-08-08T07:07:14.952Z
 
-Regenerate with `node tools/research.mjs truth`. Every figure below is a
+Regenerate with `node tools/research.ts truth`. Every figure below is a
 query result at the stated block, not a carried-over constant. The indexer is
 still syncing, so these move; SPEC Part I was measured at ~30% sync and
 several of its numbers are now materially wrong.

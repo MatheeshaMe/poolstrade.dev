@@ -11,7 +11,7 @@ where the previous harness was producing an artifact rather than a result.
 Reproduce with:
 
 ```bash
-node tools/research.mjs selftest && node tools/research.mjs validate && node tools/research.mjs run
+node tools/research.ts selftest && node tools/research.ts validate && node tools/research.ts run
 ```
 
 ---
@@ -35,7 +35,7 @@ defects were each large enough to have produced that conclusion on their own.
 
 ### 1.1 There was no fill simulator
 
-`extract.mjs` never selected `sqrtPriceX96`, `liquidity`, `tick` or `fee`,
+`extract.ts` never selected `sqrtPriceX96`, `liquidity`, `tick` or `fee`,
 although all four are on every `Swap` row. Costs were a flat 150 bps of
 slippage plus `Pool.fee` — the *static initialize* fee, not what was charged —
 and **$0.50 of gas**, which at a $100 clip is 50 bps of pure fiction against a
@@ -79,7 +79,7 @@ alongside.
 
 ### 1.4 A survivorship gate
 
-`hypotheses.mjs:24` required `bins.length >= 3`, quietly deleting every launch
+`hypotheses.ts:24` required `bins.length >= 3`, quietly deleting every launch
 that died within two minutes — exactly the population a filter exists to avoid.
 Removed; eligibility is now `firstSwapAt > 0` only.
 
@@ -119,7 +119,7 @@ all look identical. Fixing it moved the median from −5% to −1%.
 Impact is a **risk**, not a deterministic cost. What is charged deterministically
 is: both fees, gas, the market's own move, and any thinning of liquidity
 between entry and exit (captured by simulating the exit against the exit
-print's own liquidity). `selftest.mjs` check 2 is the permanent regression
+print's own liquidity). `selftest.ts` check 2 is the permanent regression
 guard.
 
 ### 2.2 The ground-truth constants are stale by 2–5×
@@ -326,8 +326,8 @@ cost model — not a data top-up for this one.
 
 ## 7. Tick-level liquidity — what the map changed
 
-`tools/liquidity.mjs` crawls `ModifyLiquidity` out of band into `liquidity_event`
-(see the file header for why it is not an indexer handler). `ticks.mjs`
+`tools/liquidity.ts` crawls `ModifyLiquidity` out of band into `liquidity_event`
+(see the file header for why it is not an indexer handler). `ticks.ts`
 reconstructs a point-in-time liquidity map from it, and the fill simulator now
 walks tick boundaries instead of refusing to cross them.
 
@@ -445,7 +445,7 @@ project and it still does not clear SPEC VIII.5.
 ### 7.7 Status
 
 Everything in §7 is implemented, self-tested (9 checks) and coverage-gated.
-Reproduce with `node tools/research.mjs exits` and `node tools/research.mjs run`.
+Reproduce with `node tools/research.ts exits` and `node tools/research.ts run`.
 
 ---
 
@@ -722,7 +722,7 @@ Expected        winsorised +11.5% [6.1%, 17.5%], hit 38%, median -1.7%
 
 §9 found one signal. This tests the *family* it belongs to: information about the
 entities attached to a launch, available before the outcome. Eighteen features
-registered in `tools/research/entities.mjs` **before anything was measured**,
+registered in `tools/research/entities.ts` **before anything was measured**,
 evaluated on the same protocol — chronological reputation, label fixed in
 advance, train/holdout by time, within-time control, AUC first, BH-FDR across
 the whole register, NULL control throughout.
@@ -736,7 +736,7 @@ the edge. The median launch has **1** distinct buyer by block 3. N = 3 is the
 only viable variant, and it is the one tested.
 
 **Funder reputation is blocked.** `NativeTransfer` is empty and
-`tools/funding.mjs backfill` fails with `hypersync 413: request body exceeds
+`tools/funding.ts backfill` fails with `hypersync 413: request body exceeds
 2097152 bytes` — it sends every wallet as an address filter and the wallet set
 has outgrown the request limit. Registered in `FUNDER_REGISTER` and skipped,
 rather than returning zeros, because a constant-zero feature scores AUC 0.5 and
@@ -813,7 +813,7 @@ intriguing, not actionable, and not built on.
 
 ### 10.5 Four recorders now run in parallel
 
-`tools/papertrade.mjs` records all four simultaneously with identical entry,
+`tools/papertrade.ts` records all four simultaneously with identical entry,
 exit, horizon and size, so only the selection signal differs. Thresholds are the
 **p96 quantile of train, one uniform rule for every signal** — not the best cut
 for each, which would be per-strategy tuning.
@@ -940,7 +940,7 @@ leading. Both remain retrospective.
 
 ### 11.6 The funding crawler was broken, not unrun
 
-`native_transfer` was empty because `tools/funding.mjs` **has never completed
+`native_transfer` was empty because `tools/funding.ts` **has never completed
 more than one page**. Three separate defects:
 
 1. The address filter put every chunk in one request body, so chunking reduced
@@ -959,7 +959,7 @@ never evidence of a null.**
 
 ## 12. A6 — funder reputation, unblocked
 
-`tools/funding.mjs` finished: 1.83M funding edges, 40,476 distinct funders, cursor
+`tools/funding.ts` finished: 1.83M funding edges, 40,476 distinct funders, cursor
 caught up to the indexer head. A6 is no longer untested.
 
 ### 12.1 Result
@@ -990,7 +990,7 @@ identities do not.
 
 ### 12.3 Wired into the recorder
 
-`funderBest` is now the fifth strategy in `tools/papertrade.mjs`, same entry,
+`funderBest` is now the fifth strategy in `tools/papertrade.ts`, same entry,
 exit, horizon and size as the other four. `paper_settled_funder` mirrors
 `paper_settled_buyer`: for each settled launch, the funder of the creator and of
 every early buyer (as of that launch's own first-swap timestamp, never later) is

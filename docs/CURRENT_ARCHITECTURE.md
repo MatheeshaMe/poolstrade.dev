@@ -50,16 +50,16 @@ HyperSync token, with no CI to hold any of it together.
                  │                   │                    │
                  ▼                   ▼                    ▼
         tools/research/       tools/research/       Hasura :8080
-        extract.mjs           venue-extract.mjs           │
+        extract.ts           venue-extract.ts           │
         (launchpad only)      (venues)                    │
                  │                   │              ┌─────┴──────┐
                  │              ✗ NO CALLER         │            │
                  ▼                                  ▼            ▼
-        tools/research.mjs                    api/ (Vercel)  apps/dashboard
+        tools/research.ts                    api/ (Vercel)  apps/dashboard
         engine → hypotheses → stats           GraphQL proxy  React explorer
                  │                            + waitlist     + landing page
                  ▼
-        tools/papertrade.mjs
+        tools/papertrade.ts
         (launchpad only)
 ```
 
@@ -81,11 +81,11 @@ retry loop, its own token-reading helper, and its own cursor table.
 | 2 | `indexers/venues/base-v4` | Envio, generated | TS (generated) | `base_v4` | 4.8M swaps | 3.2 GB |
 | 2 | `indexers/venues/base-v3` | Envio, generated | TS (generated) | `base_v3` | 2.4M swaps | 2.2 GB |
 | 2 | `indexers/venues/base-v2` | Envio, generated | TS (generated) | `base_v2` | 1,665 swaps | 838 MB |
-| 3 | `tools/funding.mjs` | hand-rolled | **untyped .mjs** | `native_transfer`, `address_first_seen` | 1.83M / 40.8k | 724 MB |
-| 4 | `tools/liquidity.mjs` | hand-rolled | **untyped .mjs** | `liquidity_event` | 2.62M | 1.4 GB |
-| 5 | `tools/analytics.mjs` | SQL + Hasura | untyped .mjs | 5 matviews | **0 — never materialised** | 0 |
+| 3 | `tools/funding.ts` | hand-rolled | **untyped .ts** | `native_transfer`, `address_first_seen` | 1.83M / 40.8k | 724 MB |
+| 4 | `tools/liquidity.ts` | hand-rolled | **untyped .ts** | `liquidity_event` | 2.62M | 1.4 GB |
+| 5 | `tools/analytics.ts` | SQL + Hasura | untyped .ts | 5 matviews | **0 — never materialised** | 0 |
 
-`funding.mjs:43` and `liquidity.mjs:40` each declare their own
+`funding.ts:43` and `liquidity.ts:40` each declare their own
 `const HYPERSYNC = ... "https://4663.hypersync.xyz"`, their own bearer-token
 reader, and their own backoff. That is two thirds of an indexer, written twice,
 in a language with no types, sitting in `tools/`.
@@ -95,7 +95,7 @@ in a language with no types, sitting in `tools/`.
 ### Rate-limit contention is architectural, not incidental
 
 All four Envio instances plus both hand-rolled clients authenticate with **one
-shared HyperSync token**, read by `tools/venue.mjs:50` out of
+shared HyperSync token**, read by `tools/venue.ts:50` out of
 `indexers/envio/.env`. The free-tier limit is per token. Six consumers on one
 quota is why the user's log is wall-to-wall
 `WARN: HyperSync source is rate-limited` and why the launchpad indexer reported
@@ -107,9 +107,9 @@ quota is why the user's log is wall-to-wall
 
 | Concept | Implementation A | Implementation B | Verdict |
 |---|---|---|---|
-| Native transfers | `NativeTransfer` Envio entity — **0 rows** | `native_transfer` tool table — **1,829,054 rows** | A is dead; the concept was silently reimplemented in `funding.mjs` |
-| Timeline extraction | `extract.mjs` (694 lines, launchpad) | `venue-extract.mjs` (290 lines, venues) | Same output shape, two code paths, B has no caller |
-| HyperSync client | `funding.mjs` | `liquidity.mjs` | Same API, same retry logic, copy-pasted |
+| Native transfers | `NativeTransfer` Envio entity — **0 rows** | `native_transfer` tool table — **1,829,054 rows** | A is dead; the concept was silently reimplemented in `funding.ts` |
+| Timeline extraction | `extract.ts` (694 lines, launchpad) | `venue-extract.ts` (290 lines, venues) | Same output shape, two code paths, B has no caller |
+| HyperSync client | `funding.ts` | `liquidity.ts` | Same API, same retry logic, copy-pasted |
 | Infrastructure | `deploy/docker-compose.yml` — 5 containers | `envio dev` — spawns its own pg+hasura | Two definitions; only the second is running |
 | Findings doc | `docs/FINDINGS.md` (119 lines) | `docs/research/FINDINGS.md` (1,023 lines) | Different content, same name, no cross-reference |
 | Research spec | `docs/research/SPEC.md` | `docs/research/1.md` + `2.md` (2,077 lines) | 1.md/2.md explicitly superseded, still present |
@@ -120,7 +120,7 @@ quota is why the user's log is wall-to-wall
 
 | Item | Evidence |
 |---|---|
-| `raw_events` table | **0 rows.** Only reference in the repo is a rate-limit number in `deploy/harden-hasura.mjs:61` |
+| `raw_events` table | **0 rows.** Only reference in the repo is a rate-limit number in `deploy/harden-hasura.ts:61` |
 | `NativeTransfer` entity | **0 rows.** Declared in `schema.graphql`, has an `envio_history_` twin, never populated |
 | `TokenHourData` | 49 MB. Read by **nothing** in `tools/`, `api/`, `apps/`, `queries/` |
 | `LaunchpadDayData` | Read by **nothing** |
@@ -130,7 +130,7 @@ quota is why the user's log is wall-to-wall
 | `docs/research/1.md`, `2.md` | 2,077 lines, superseded by `SPEC.md` by its own header |
 | CSP `indexer.example.com` | `vercel.json` ships a placeholder hostname in `connect-src` |
 
-`tools/keccak.py` is **not** dead — `tools/verify.mjs:221` shells out to it via
+`tools/keccak.py` is **not** dead — `tools/verify.ts:221` shells out to it via
 `execFileSync("python3", ...)`. It is 6 lines and trivially replaceable with a
 TypeScript keccak, but it is currently load-bearing.
 
@@ -143,7 +143,7 @@ TypeScript keccak, but it is currently load-bearing.
 | `indexers/envio/src` | 2,493 | TypeScript, `strict: true` | ✅ clean |
 | `apps/dashboard/src` | 3,281 | TSX, `strict` + `noUnusedLocals` | ✅ clean |
 | `api/` | ~900 | TypeScript, `strict: true` | ✅ clean |
-| **`tools/` (research + paper trading)** | **9,889** | **untyped `.mjs`** | ❌ **excluded** |
+| **`tools/` (research + paper trading)** | **9,889** | **untyped `.ts`** | ❌ **excluded** |
 
 Root `tsconfig.json` reads:
 
@@ -170,7 +170,7 @@ push, on PR, or on merge.
 `npm test` resolves to `npm --prefix indexers/envio run test`, which is
 `tsx scripts/test-pricing.ts` — a single pricing test inside the indexer.
 
-`tools/research/selftest.mjs` (478 lines) is a real self-test of the research
+`tools/research/selftest.ts` (478 lines) is a real self-test of the research
 engine and is **not wired into `npm test`**. It is reachable only as
 `npm run research:selftest`.
 
@@ -179,7 +179,7 @@ schedule. It was executed during this audit: **9/9 pass, exit 0, and it
 requires no database** — meaning it is pure, fast, deterministic, and could
 have been a CI gate from day one. See §8.
 
-CD is one Vercel project (`vercel.json` → `tools/vercel-build.mjs` →
+CD is one Vercel project (`vercel.json` → `tools/vercel-build.ts` →
 `apps/dashboard/dist`) plus an unrelated 5-container Hetzner stack in
 `deploy/`. There is no staging. The Vercel CSP points at a placeholder host.
 
@@ -196,7 +196,7 @@ on Base, then paper-test and execute them.*
 | `apps/dashboard/src/Landing.tsx` | ~500 | Marketing landing page |
 | `api/waitlist.ts` + `supabase/waitlist.sql` | ~130 | Email capture for poolstrade.dev |
 | `api/_lib/graphql-proxy.ts` + `operations.ts` | 706 | Serves the explorer |
-| `vercel.json`, `tools/vercel-build.mjs` | ~140 | Deploys the explorer |
+| `vercel.json`, `tools/vercel-build.ts` | ~140 | Deploys the explorer |
 | `queries/*.graphql` | 1,335 | Hand-written example queries |
 | `deploy/` | ~400 | Hosts the explorer's backend |
 
@@ -211,7 +211,7 @@ an edge, validates one, or executes one.
 This audit is not a case for a rewrite. Several things here are better than
 what a from-scratch effort would produce in the same time.
 
-**The bias protections are real and hard-won.** `extract.mjs:277 pinCeiling()`
+**The bias protections are real and hard-won.** `extract.ts:277 pinCeiling()`
 pins a ceiling block and — critically — separately pins the *liquidity crawl
 frontier*, because the out-of-band crawl lags the indexer and a launch beyond
 the frontier has no liquidity events "because nobody looked, not because its LP
@@ -219,24 +219,24 @@ sat still." Any rule reading "no withdrawal" as bullish would otherwise fire on
 every uncrawled launch and report a spectacular artifact. That class of bug is
 found by getting burned, not by design review.
 
-`engine.mjs` handles all five standard backtest lies explicitly: look-ahead
+`engine.ts` handles all five standard backtest lies explicitly: look-ahead
 (prefix-only signals), survivorship (dead launches stay in the denominator),
 overfitting (frozen train→holdout), fake sample size (resampling *tokens*, not
 trades — "the top launch is a quarter of all trading"), and right-censoring
 (positions past the sync frontier are excluded and counted, never exited at the
 last print).
 
-**`fills.mjs` (428 lines)** is a real Uniswap v4 tick-math fill simulator, not a
+**`fills.ts` (428 lines)** is a real Uniswap v4 tick-math fill simulator, not a
 constant-slippage fudge. **`docs/research/REPLICATION.md`** pre-registers the
 cross-venue protocol *before* Base data existed, with the correct warning that
 `creator` off-launchpad is a different entity and a replication must be called
 "pool-opener reputation" or it is overclaiming.
 
-**`papertrade.mjs`** freezes every parameter and records rejected launches
+**`papertrade.ts`** freezes every parameter and records rejected launches
 alongside taken ones, so the filter's discrimination can be measured after the
 fact rather than only its hit rate.
 
-**`selftest.mjs` passes 9/9 and tests the right things.** Run during this audit:
+**`selftest.ts` passes 9/9 and tests the right things.** Run during this audit:
 
 ```
 PASS  spot price round-trips through sqrtPriceX96          (0.000 bps error)
@@ -266,8 +266,8 @@ Secrets hygiene is correct: only `.env.example` files are tracked.
 **The venue schema cannot answer the north-star question.**
 
 Generated venues have exactly two entities, `Pool` and `Swap`
-(`venue.mjs:68 schemaFor()`). No token metadata, no decimals, no USD price, no
-gas. `venue-extract.mjs` is honest about the consequences in its own header —
+(`venue.ts:68 schemaFor()`). No token metadata, no decimals, no USD price, no
+gas. `venue-extract.ts` is honest about the consequences in its own header —
 three deliberate approximations:
 
 1. decimals assumed to be 18
@@ -279,15 +279,15 @@ losers?") because AUC is invariant to monotone rescaling. They are **fatal** for
 the question the mission actually asks — *"is there an exploitable edge after
 fees, gas, slippage, capacity, and adverse selection?"* You cannot compute a net
 return in dollars from a tape denominated in an unknown-decimal quote token with
-no price feed. `venue-extract.mjs` says so directly: *"no net-return figure is
+no price feed. `venue-extract.ts` says so directly: *"no net-return figure is
 produced here."*
 
 So the multi-venue work as it stands can answer *separability* on Base and
 nothing about *profitability* on Base. Closing that gap requires token metadata
 and a price path on Base — which is an ingestion change, not an analysis change.
 
-Compounding it: **all research to date is Robinhood-only.** `research.mjs`,
-`extract.mjs`, and `papertrade.mjs` are hardwired to the `public` schema. The
+Compounding it: **all research to date is Robinhood-only.** `research.ts`,
+`extract.ts`, and `papertrade.ts` are hardwired to the `public` schema. The
 north star names Base as the execution universe. The one file that bridges to
 Base has no caller.
 
@@ -308,14 +308,14 @@ Base has no caller.
 
 1. **No CI + untyped core.** The 9,889 lines that produce every alpha claim have
    no types and no automated test on merge. A silent regression in
-   `outcomes.mjs` or `fills.mjs` would change every published number with
+   `outcomes.ts` or `fills.ts` would change every published number with
    nothing to catch it.
 2. **Research results are not reproducible.** No dataset versioning. A result
    depends on whatever the ceiling block happened to be, the crawl frontier at
    the time, and uncommitted local DB state. `FINDINGS.md` numbers cannot be
    regenerated on demand today.
 3. **One database, five schemas, six writers, no backup discipline.** A
-   destructive migration has nothing but ad-hoc `snapshot.mjs` dumps between it
+   destructive migration has nothing but ad-hoc `snapshot.ts` dumps between it
    and total loss.
 4. **Shared rate-limit quota starves the live indexer.** The prospective paper
    trade — the only genuinely out-of-sample evidence — competes with backfills
@@ -337,18 +337,18 @@ packages/
   store/         schema + migrations + dataset versioning; raw / canonical / derived / research
   features/      as-of-correct feature construction
   research/      hypotheses, engine, stats, validation  (port of tools/research/*)
-  sim/           fills, costs, capacity ladder          (port of fills.mjs + outcomes.mjs)
-  paper/         prospective recorder                   (port of papertrade.mjs)
+  sim/           fills, costs, capacity ladder          (port of fills.ts + outcomes.ts)
+  paper/         prospective recorder                   (port of papertrade.ts)
 apps/
   cli/           ingest | research | paper | reindex | verify
 ```
 
 Headline moves, with the reasoning already established above:
 
-- **KEEP, port to typed TS:** `research/*`, `fills.mjs`, `outcomes.mjs`,
-  `papertrade.mjs`. The logic is good; the language is the problem.
-- **MERGE:** `extract.mjs` + `venue-extract.mjs` → one loader behind a venue
-  adapter. `funding.mjs` + `liquidity.mjs` → one typed HyperSync client.
+- **KEEP, port to typed TS:** `research/*`, `fills.ts`, `outcomes.ts`,
+  `papertrade.ts`. The logic is good; the language is the problem.
+- **MERGE:** `extract.ts` + `venue-extract.ts` → one loader behind a venue
+  adapter. `funding.ts` + `liquidity.ts` → one typed HyperSync client.
 - **MERGE:** 5 Envio projects → 1 parameterised project, N configs.
 - **DELETE:** `raw_events`, `NativeTransfer`, `TokenHourData`,
   `LaunchpadDayData`, `AuctionBidder`, `rpc.py`, `docs/research/1.md`, `2.md`.

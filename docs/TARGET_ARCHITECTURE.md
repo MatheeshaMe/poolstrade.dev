@@ -7,14 +7,14 @@ and `DATA_INVENTORY.md` (what must survive).
 
 ## 0. The design constraint that drives everything
 
-From `tools/liquidity.mjs:11`, verified against the code:
+From `tools/liquidity.ts:11`, verified against the code:
 
 > Capturing `ModifyLiquidity` properly means adding a `LiquidityEvent` entity to
 > `schema.graphql`, and an entity addition forces envio to drop and rebuild
 > every table it owns.
 
 **Envio's migration story is "drop everything and resync."** That single fact
-explains most of the current mess. It is why `liquidity.mjs` and `funding.mjs`
+explains most of the current mess. It is why `liquidity.ts` and `funding.ts`
 exist as separate hand-rolled crawlers writing lowercase tables the indexer
 does not own — they were the only way to add data without destroying a sync
 already 30M blocks deep.
@@ -40,10 +40,10 @@ packages/
                      raw/ canonical/ derived/ research/  (four namespaces)
   features/        As-of-correct feature construction from canonical data
   sim/             Fill simulation, cost model, capacity ladder
-                     (port of fills.mjs + outcomes.mjs)
+                     (port of fills.ts + outcomes.ts)
   research/        Hypotheses, engine, statistics, validation protocol
-                     (port of engine.mjs, hypotheses.mjs, stats.mjs, entities.mjs)
-  paper/           Prospective recorder (port of papertrade.mjs)
+                     (port of engine.ts, hypotheses.ts, stats.ts, entities.ts)
+  paper/           Prospective recorder (port of papertrade.ts)
 apps/
   cli/             ingest | research | paper | reindex | verify | status
 ```
@@ -59,16 +59,16 @@ Dependency direction is strictly downward. `domain` depends on nothing.
 
 | From | To | Why |
 |---|---|---|
-| `research/fills.mjs` (428) | `packages/sim/fills.ts` | Real v4 tick math. Self-test proves it reproduces in-range fills exactly and charges fees rather than double-counting impact |
-| `research/outcomes.mjs` (538) | `packages/sim/outcomes.ts` | Censoring, exit rules, size ladder |
-| `research/engine.mjs` (432) | `packages/research/engine.ts` | Handles all five backtest lies explicitly |
-| `research/stats.mjs` (293) | `packages/research/stats.ts` | Token-level resampling, BH correction |
-| `research/hypotheses.mjs` (410) | `packages/research/hypotheses.ts` | The registry |
-| `research/entities.mjs` (388) | `packages/features/entities.ts` | Point-in-time reputation |
-| `research/features.mjs` (299) | `packages/features/bins.ts` | Prefix-only bin construction |
-| `research/selftest.mjs` (478) | `packages/sim/*.test.ts` | **9/9 passing, needs no DB. Becomes the CI gate on day one.** |
-| `papertrade.mjs` (1,173) | `packages/paper/` | Frozen params, records rejections |
-| `research/winners.mjs`, `audit.mjs`, `ticks.mjs` | `packages/research/` | Supporting analysis |
+| `research/fills.ts` (428) | `packages/sim/fills.ts` | Real v4 tick math. Self-test proves it reproduces in-range fills exactly and charges fees rather than double-counting impact |
+| `research/outcomes.ts` (538) | `packages/sim/outcomes.ts` | Censoring, exit rules, size ladder |
+| `research/engine.ts` (432) | `packages/research/engine.ts` | Handles all five backtest lies explicitly |
+| `research/stats.ts` (293) | `packages/research/stats.ts` | Token-level resampling, BH correction |
+| `research/hypotheses.ts` (410) | `packages/research/hypotheses.ts` | The registry |
+| `research/entities.ts` (388) | `packages/features/entities.ts` | Point-in-time reputation |
+| `research/features.ts` (299) | `packages/features/bins.ts` | Prefix-only bin construction |
+| `research/selftest.ts` (478) | `packages/sim/*.test.ts` | **9/9 passing, needs no DB. Becomes the CI gate on day one.** |
+| `papertrade.ts` (1,173) | `packages/paper/` | Frozen params, records rejections |
+| `research/winners.ts`, `audit.ts`, `ticks.ts` | `packages/research/` | Supporting analysis |
 
 That is ~4,400 lines of genuinely good logic currently protected by nothing.
 **Porting means adding types, not rewriting behaviour.** Any behavioural change
@@ -78,11 +78,11 @@ during the port is a bug and must be caught by §6 differential validation.
 
 | Merge | Into | Why |
 |---|---|---|
-| 5 Envio projects (`indexers/envio` + 4 venues) | 1 parameterised project, N venue configs | `venue.mjs` already generates 4 of them from a registry. Extend the generator to cover the launchpad rather than exempting it |
-| `funding.mjs` + `liquidity.mjs` | `packages/ingest/hypersync.ts` | Two copies of the same client, same retry, same token reader |
+| 5 Envio projects (`indexers/envio` + 4 venues) | 1 parameterised project, N venue configs | `venue.ts` already generates 4 of them from a registry. Extend the generator to cover the launchpad rather than exempting it |
+| `funding.ts` + `liquidity.ts` | `packages/ingest/hypersync.ts` | Two copies of the same client, same retry, same token reader |
 | `liquidity_event` + `native_transfer` tables | First-class `LiquidityEvent` / `NativeTransfer` canonical entities | The workaround's reason expires the moment we reindex |
-| `extract.mjs` + `venue-extract.mjs` | `packages/store/timelines.ts` behind a venue adapter | Same output shape, two code paths, one of them unreachable |
-| `verify.mjs` + `verify-invariants.mjs` + `verify-auction-onchain.mjs` | `apps/cli verify` | Three entry points, one concern |
+| `extract.ts` + `venue-extract.ts` | `packages/store/timelines.ts` behind a venue adapter | Same output shape, two code paths, one of them unreachable |
+| `verify.ts` + `verify-invariants.ts` + `verify-auction-onchain.ts` | `apps/cli verify` | Three entry points, one concern |
 
 ### REWRITE
 
@@ -90,12 +90,12 @@ during the port is a bug and must be caught by §6 differential validation.
 |---|---|
 | Database schema | 50 tables in `public` mixing raw, derived, and research. Split into four namespaces with explicit dataset versions |
 | Venue schema | Add token metadata, decimals, quote price path, gas. Without these no Base profitability claim is possible (`CURRENT_ARCHITECTURE.md` §9) |
-| `tools/venue.mjs` | Becomes `apps/cli ingest`, with the `envio dev` guard as a hard check rather than a comment |
+| `tools/venue.ts` | Becomes `apps/cli ingest`, with the `envio dev` guard as a hard check rather than a comment |
 
 ### ARCHIVE — branch `archive/product-surface`, then delete from `main`
 
 `apps/dashboard/`, `api/`, `supabase/`, `queries/`, `vercel.json`,
-`tools/vercel-build.mjs`, `deploy/`. ~4,800 lines plus a deployment pipeline.
+`tools/vercel-build.ts`, `deploy/`. ~4,800 lines plus a deployment pipeline.
 
 Working software that serves a real product — and none of it acquires data,
 discovers an edge, validates one, or executes one. Recoverable with one
@@ -108,7 +108,7 @@ discovers an edge, validates one, or executes one. Recoverable with one
 | `raw_events`, `NativeTransfer` tables | 0 rows, verified |
 | `TokenHourData`, `LaunchpadDayData`, `AuctionBidder` | Read by nothing |
 | 5 materialised views in `analytics.sql` | Never materialised; `pg_matviews` empty |
-| `tools/analytics.mjs` | Sole purpose is the views above, which serve the archived dashboard |
+| `tools/analytics.ts` | Sole purpose is the views above, which serve the archived dashboard |
 | `tools/rpc.py` | Referenced only by a doc pointing at a nonexistent path |
 | `tools/keccak.py` | 6 lines; replace with a TS keccak in `verify` |
 | `docs/research/1.md`, `2.md` | 2,077 lines, superseded by `SPEC.md` |
@@ -143,7 +143,7 @@ replication result physically cannot be printed without its qualifier, so
 "creator reputation replicates" can never be claimed when the honest statement
 is "pool-opener reputation replicates."
 
-**v2 needs its own fill model.** `venues.config.mjs:143` already flags this:
+**v2 needs its own fill model.** `venues.config.ts:143` already flags this:
 constant-product, not concentrated liquidity, so the v4 tick-walking simulator
 does not transfer. `simulateFill` on the adapter is where that lives.
 
@@ -198,7 +198,7 @@ venue-specific vs structural vs market-wide alpha — is the last line.
 The port must not silently change results. Before the old code is deleted:
 
 1. Pin `RESEARCH_MAX_BLOCK` to the recorded ceiling 31,829,077.
-2. Run every hypothesis in `hypotheses.mjs` through the **old** `.mjs` engine.
+2. Run every hypothesis in `hypotheses.ts` through the **old** `.ts` engine.
 3. Run the same set through the **new** TypeScript engine on the same data.
 4. Diff. Any material discrepancy is explained before merge, never accepted.
 

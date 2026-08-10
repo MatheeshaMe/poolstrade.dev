@@ -11,7 +11,7 @@ document exists and the backup below is verified.
 
 | schema | tables | size | writer | disposition |
 |---|---|---|---|---|
-| `public` | 50 | 10,114 MB | `indexers/envio` + `funding.mjs` + `liquidity.mjs` + `papertrade.mjs` | **PRESERVE** — backed up |
+| `public` | 50 | 10,114 MB | `indexers/envio` + `funding.ts` + `liquidity.ts` + `papertrade.ts` | **PRESERVE** — backed up |
 | `rh_v4` | 12 | 2,937 MB | `indexers/venues/rh-v4` | DISCARD — reindex under new schema |
 | `base_v4` | 12 | 3,206 MB | `indexers/venues/base-v4` | DISCARD — reindex under new schema |
 | `base_v3` | 12 | 2,194 MB | `indexers/venues/base-v3` | DISCARD — reindex under new schema |
@@ -53,7 +53,7 @@ reindexing because it is a record of decisions made in real time.
 | `address_first_seen` | 40,763 | — |
 
 **Those two cursor values are load-bearing and must survive migration.** They
-are the crawl frontiers that `extract.mjs:277 pinCeiling()` uses to gate
+are the crawl frontiers that `extract.ts:277 pinCeiling()` uses to gate
 liquidity-derived features. A launch beyond a frontier has no liquidity events
 because nobody looked, not because its LP sat still. Losing the cursors means
 either recrawling from zero or silently producing an artifact edge.
@@ -92,7 +92,7 @@ Recorded so the sacrifice is documented and the reindex range is known.
 ### Why discard rather than migrate
 
 The venue schema is `Pool` + `Swap` only — no token metadata, no decimals, no
-USD price, no gas. `venue-extract.mjs` states in its own header that it
+USD price, no gas. `venue-extract.ts` states in its own header that it
 therefore produces **no net-return figure**. That data can answer rank-based
 separability and nothing about profitability, which is the north-star question.
 A migration would have to backfill metadata and a price path for every pool
@@ -102,7 +102,7 @@ the correct schema is strictly cheaper than indexing twice.
 ### Validated facts to carry into the reindex
 
 - `base_v2` first `PairCreated` is at block **10,526,493**, confirming the
-  corrected start block in `venues.config.mjs` (commit `4f73047`). Do not
+  corrected start block in `venues.config.ts` (commit `4f73047`). Do not
   regress to 6,601,915.
 - `rh_v4` first pool at **4,728,145**, consistent with the launchpad's
   `start_block` of 4,727,385.
@@ -159,4 +159,4 @@ venue work and must not be dropped, reset, or reinitialised.
 `envio dev` deletes the database for its directory. Venue indexers must
 continue to be launched with `envio start`, never `envio dev`, or the launchpad
 dataset above is destroyed. This constraint is currently enforced only by a
-comment in `tools/venue.mjs:20` and must become a hard check in the new CLI.
+comment in `tools/venue.ts:20` and must become a hard check in the new CLI.
